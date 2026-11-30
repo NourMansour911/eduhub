@@ -19,6 +19,22 @@ class LectureStoreResponse(BaseModel):
     lecture_id: str = Field(..., description="Stored lecture identifier.")
 
 
+class LectureStoreAcceptedResponse(BaseModel):
+    status: str = Field(default="accepted", description="Async workflow dispatch status.")
+    lecture_id: str = Field(..., description="Target lecture identifier.")
+    workflow_id: str = Field(..., description="Temporal workflow identifier for tracking progress.")
+
+
+class LectureStatusResponse(BaseModel):
+    lecture_id: str = Field(..., description="Target lecture identifier.")
+    workflow_id: str = Field(..., description="Temporal workflow identifier.")
+    status: str = Field(..., description="Current workflow execution status.")
+    stage: str = Field(..., description="Current ingestion stage.")
+    chunks_count: int = Field(default=0, description="Number of extracted chunks.")
+    vdb_indexed: bool = Field(default=False, description="Whether vectors are indexed in Qdrant.")
+    error: Optional[str] = Field(default=None, description="Failure details if workflow failed or rolled back.")
+
+
 
 
 class LectureListResponse(BaseModel):

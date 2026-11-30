@@ -1,8 +1,14 @@
 from fastapi import APIRouter, Depends, Path
+from temporalio.client import Client
 
+from core import Settings, get_settings
 from helpers.logger import get_logger
 from services.vdb_service.vectordb_service import VDBService
-from core.request_dependencies import get_vdb_service
+from core.request_dependencies import get_temporal_client, get_vdb_service
+from temporal.client import execute_durable_workflow
+from temporal.constants import delete_collection_wf_id
+from temporal.session.schemas import DeleteCollectionWorkflowInput, DeleteCollectionWorkflowResult
+from temporal.session.workflow import DeleteCollectionWorkflow
 from schemas.vectordb_schema import (
     CollectionChunksResponse,
     ChunksQuerySchema,
@@ -71,11 +77,22 @@ async def get_collection_chunks(
     "",
     response_model=DeleteCollectionResponse,
     summary="Delete collection",
-    description="Deletes the vector collection and its stored chunks.",
+    description="Durably deletes the vector collection and its shared BM25 snapshot.",
     response_description="Deletion result payload.",
 )
 async def delete_collection(
     collection_name: str = Path(..., description="Vector collection name."),
-    vdb_service: VDBService = Depends(get_vdb_service),
+    temporal_client: Client = Depends(get_temporal_client),
+    settings: Settings = Depends(get_settings),
 ):
-    return await vdb_service.delete_collection(collection_name=collection_name)
+    result: DeleteCollectionWorkflowResult = await execute_durable_workflow(
+        temporal_client,
+        DeleteCollectionWorkflow.run,
+        DeleteCollectionWorkflowInput(collection_name=collection_name),
+        workflow_id=delete_collection_wf_id(collection_name),
+        task_queue=settings.TEMPORAL_TASK_QUEUE,
+    )
+    return DeleteCollectionResponse(
+        collection_name=result.collection_name,
+        deleted=result.deleted,
+    )

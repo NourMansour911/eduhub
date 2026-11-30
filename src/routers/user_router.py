@@ -1,15 +1,23 @@
 from fastapi import APIRouter, Depends, Path
+from temporalio.client import Client
 
+from core import Settings, get_settings
+from core.request_dependencies import get_session_service, get_temporal_client
 from helpers.logger import get_logger
+from schemas.assistant_schema import DeletePersonaResponse
 from schemas.session_schema import (
     DeleteUserSessionsResponse,
     UpdateUserPlanRequest,
     UpdateUserPlanResponse,
 )
-from schemas.assistant_schema import DeletePersonaResponse
 from services.session.session_service import SessionService
-from services.chatbot.chatbot_service import ChatbotService
-from core.request_dependencies import get_session_service, get_chatbot_service
+from temporal.client import execute_durable_workflow
+from temporal.constants import delete_session_wf_id
+from temporal.session.schemas import (
+    DeleteSessionDataWorkflowInput,
+    DeleteSessionDataWorkflowResult,
+)
+from temporal.session.workflow import DeleteSessionDataWorkflow
 
 logger = get_logger(__name__)
 
@@ -23,20 +31,27 @@ user_route = APIRouter(
     "/sessions",
     summary="Delete all sessions for a user",
     description=(
-        "Deletes all archived session vectors for a user from the vector database. "
+        "Durably deletes all archived session vectors for a user from the vector database. "
         "Blocked if the user has any active session."
     ),
     response_model=DeleteUserSessionsResponse,
 )
 async def delete_user_sessions(
     user_id: str = Path(..., description="User identifier whose sessions will be deleted."),
-    session_service: SessionService = Depends(get_session_service),
+    temporal_client: Client = Depends(get_temporal_client),
+    settings: Settings = Depends(get_settings),
 ):
-    await session_service.delete_user_sessions(user_id)
+    result: DeleteSessionDataWorkflowResult = await execute_durable_workflow(
+        temporal_client,
+        DeleteSessionDataWorkflow.run,
+        DeleteSessionDataWorkflowInput(scope="user_sessions", user_id=user_id),
+        workflow_id=delete_session_wf_id("user_sessions", user_id),
+        task_queue=settings.TEMPORAL_TASK_QUEUE,
+    )
     return DeleteUserSessionsResponse(
-        user_id=user_id,
-        deleted=True,
-        message=f"All session vectors for user '{user_id}' have been successfully deleted from the vector database."
+        user_id=result.user_id,
+        deleted=result.deleted,
+        message=result.message,
     )
 
 
@@ -44,17 +59,28 @@ async def delete_user_sessions(
     "/persona",
     summary="Delete student persona",
     description=(
-        "Deletes the stored persona for a given user from the database. "
-        "This operation is blocked if the user has any active session — "
-        "you must end all sessions first before deleting the persona."
+        "Durably deletes the stored persona for a given user from MongoDB. "
+        "Blocked if the user has any active session."
     ),
     response_model=DeletePersonaResponse,
 )
 async def delete_persona(
     user_id: str = Path(..., description="User identifier whose persona will be deleted."),
-    chatbot_service: ChatbotService = Depends(get_chatbot_service),
+    temporal_client: Client = Depends(get_temporal_client),
+    settings: Settings = Depends(get_settings),
 ):
-    return await chatbot_service.delete_student_persona(user_id)
+    result: DeleteSessionDataWorkflowResult = await execute_durable_workflow(
+        temporal_client,
+        DeleteSessionDataWorkflow.run,
+        DeleteSessionDataWorkflowInput(scope="user_persona", user_id=user_id),
+        workflow_id=delete_session_wf_id("user_persona", user_id),
+        task_queue=settings.TEMPORAL_TASK_QUEUE,
+    )
+    return DeletePersonaResponse(
+        user_id=result.user_id,
+        deleted=result.deleted,
+        message=result.message,
+    )
 
 
 @user_route.patch(
@@ -72,4 +98,3 @@ async def update_user_plan(
     session_service: SessionService = Depends(get_session_service),
 ):
     return await session_service.update_user_plan(user_id=user_id, plan=payload.plan)
-

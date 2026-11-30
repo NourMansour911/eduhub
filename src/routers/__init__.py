@@ -26,6 +26,14 @@ from .vectordb_router import search_collection
 from . import user_router
 from .user_router import delete_user_sessions
 from .user_router import delete_persona
+from . import tasks_router
+from .tasks_router import (
+    dispatch_course_quiz,
+    dispatch_revision_pack,
+    dispatch_study_plan,
+    get_task_status,
+    list_student_tasks,
+)
 
 
 __all__ = [
@@ -36,17 +44,23 @@ __all__ = [
     "session_router",
     "vectordb_router",
     "user_router",
+    "tasks_router",
     "chat",
     "delete_collection",
     "delete_lecture",
     "delete_lectures_by_course",
+    "dispatch_course_quiz",
+    "dispatch_revision_pack",
+    "dispatch_study_plan",
     "end_session",
     "get_collection_chunks",
     "get_collection_info",
     "get_lecture",
     "get_lectures_by_course",
+    "get_task_status",
     "grade_batch",
     "home",
+    "list_student_tasks",
     "search_collection",
     "set_reference_answer",
     "start_session",

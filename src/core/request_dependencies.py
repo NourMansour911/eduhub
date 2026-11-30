@@ -6,9 +6,11 @@ from azure.ai.documentintelligence import DocumentIntelligenceClient
 from repositories.answer_repo import AnswerRepo
 from repositories.lecture_repo import LectureRepo
 from repositories.evaluation_repo import EvaluationRepo
+from repositories.student_artifact_repo import StudentArtifactRepo
 from repositories.student_persona_repo import StudentPersonaRepo
 
 if TYPE_CHECKING:
+    from temporalio.client import Client
     from integrations.redis_provider import RedisProvider
     from integrations.llm.prompt_registry import PromptRegistry
     from services.chatbot.chatbot_service import ChatbotService
@@ -19,7 +21,7 @@ if TYPE_CHECKING:
     from services.session.session_service import SessionService
     from services.grading.set_reference import SetReferenceService
     from services.grading.set_score import SetScoreService
-    from orchestrators.lecture_orchestrator import LectureOrchestrator
+    from services.tasks.task_dispatch_service import TaskDispatchService
 
 
 
@@ -91,10 +93,6 @@ def get_set_score_service(request: Request) -> "SetScoreService":
     return request.app.state.set_score_service
 
 
-def get_lecture_orchestrator(request: Request) -> "LectureOrchestrator":
-    return request.app.state.lecture_orchestrator
-
-
 def get_prompt_registry(request: Request) -> "PromptRegistry":
     return request.app.state.prompt_registry
 
@@ -109,6 +107,18 @@ def get_rate_limiter(request: Request):
 
 def get_litellm_admin(request: Request):
     return getattr(request.app.state, "litellm_admin", None)
+
+
+def get_temporal_client(request: Request) -> "Client":
+    return request.app.state.temporal_client
+
+
+def get_student_artifact_repo(request: Request) -> StudentArtifactRepo:
+    return request.app.state.student_artifact_repo
+
+
+def get_task_dispatch_service(request: Request) -> "TaskDispatchService":
+    return request.app.state.task_dispatch_service
 
 
 

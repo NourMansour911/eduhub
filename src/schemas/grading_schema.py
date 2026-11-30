@@ -32,3 +32,17 @@ class BatchGradingResponse(BaseModel):
     results: List[GradingResponse] = Field(..., description="List of grading results.")
 
 
+class BatchGradingAcceptedResponse(BaseModel):
+    status: str = Field(default="accepted", description="Async batch grading dispatch status.")
+    workflow_id: str = Field(..., description="Temporal workflow identifier for tracking grading progress.")
+    total_items: int = Field(..., description="Total number of student answers submitted.")
+
+
+class BatchGradingStatusResponse(BaseModel):
+    workflow_id: str = Field(..., description="Temporal workflow identifier.")
+    status: str = Field(..., description="Current grading workflow status.")
+    graded_count: int = Field(default=0, description="Number of graded items completed so far.")
+    total_items: int = Field(default=0, description="Total number of items in the batch.")
+    error: Optional[str] = Field(default=None, description="Failure details if workflow failed.")
+
+

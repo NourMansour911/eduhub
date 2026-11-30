@@ -1,19 +1,31 @@
 import json
 
-from fastapi import APIRouter, Depends, Path
+from fastapi import APIRouter, Body, Depends, Path, status
 from fastapi.responses import Response, StreamingResponse
+from temporalio.client import Client
 
+from core import Settings, get_settings
+from core.app_exceptions import AppException
 from helpers.logger import get_logger
 from schemas import SummarizeRequest, SummarizeResponse
-from services.summarize.summarize_service import  SummarizeService
-from schemas import ChatRequest
-from schemas.assistant_schema import ChatResponse
+from schemas.assistant_schema import (
+	ChatRequest,
+	ChatResponse,
+	RunRAGEvalAcceptedResponse,
+	RunRAGEvalRequest,
+	RunRAGEvalStatusResponse,
+)
+from services.summarize.summarize_service import SummarizeService
 from services.chatbot.chatbot_service import ChatbotService
 from core.request_dependencies import (
 	get_chatbot_service,
 	get_summarize_service,
+	get_temporal_client,
 )
-from services.service_exceptions import NotFoundError, ProcessingError
+from temporal.client import query_workflow_status
+from temporal.constants import rag_eval_wf_id
+from temporal.evaluation.schemas import RAGEvalWorkflowInput
+from temporal.evaluation.workflow import RAGEvalWorkflow
 
 logger = get_logger(__name__)
 
@@ -83,6 +95,61 @@ async def chat_stream(
 			"Connection": "keep-alive",
 			"X-Accel-Buffering": "no",
 		}
+	)
+
+
+@assistant_route.post(
+	"/evaluations/run",
+	status_code=status.HTTP_202_ACCEPTED,
+	summary="Trigger RAG evaluation batch",
+	description="Dispatches RAGEvalWorkflow to evaluate unevaluated chat sessions using LLM-as-a-Judge.",
+	response_model=RunRAGEvalAcceptedResponse,
+)
+async def run_rag_evaluations(
+	payload: RunRAGEvalRequest = Body(default_factory=RunRAGEvalRequest),
+	temporal_client: Client = Depends(get_temporal_client),
+	settings: Settings = Depends(get_settings),
+) -> RunRAGEvalAcceptedResponse:
+	workflow_id = rag_eval_wf_id()
+	await temporal_client.start_workflow(
+		RAGEvalWorkflow.run,
+		RAGEvalWorkflowInput(limit=payload.limit),
+		id=workflow_id,
+		task_queue=settings.TEMPORAL_TASK_QUEUE,
+	)
+	return RunRAGEvalAcceptedResponse(status="accepted", workflow_id=workflow_id)
+
+
+@assistant_route.get(
+	"/evaluations/{workflow_id}/status",
+	summary="Get RAG evaluation workflow status",
+	description="Queries Temporal for live progress of a RAG evaluation batch run.",
+	response_model=RunRAGEvalStatusResponse,
+)
+async def get_rag_evaluation_status(
+	workflow_id: str,
+	temporal_client: Client = Depends(get_temporal_client),
+) -> RunRAGEvalStatusResponse:
+	progress, status_label = await query_workflow_status(
+		temporal_client,
+		workflow_id,
+		RAGEvalWorkflow.get_progress,
+		not_found_error=AppException(
+			message=f"Evaluation workflow '{workflow_id}' was not found.",
+			status_code=404,
+			error_code="EVAL_WORKFLOW_NOT_FOUND",
+			details={"workflow_id": workflow_id},
+		),
+	)
+	if progress is None:
+		return RunRAGEvalStatusResponse(workflow_id=workflow_id, status=status_label)
+	return RunRAGEvalStatusResponse(
+		workflow_id=workflow_id,
+		status=progress.status,
+		evaluated_count=progress.evaluated_count,
+		failed_count=progress.failed_count,
+		total_count=progress.total_count,
+		error=progress.error,
 	)
 
 
