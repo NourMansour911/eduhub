@@ -1,7 +1,6 @@
 from typing import List, Optional
 import numpy as np
 import asyncio
-from sentence_transformers import SentenceTransformer
 
 from ..llm_interface import LLMInterface
 from helpers.logger import get_logger
@@ -20,6 +19,8 @@ class HuggingFaceProvider(LLMInterface):
         raise NotImplementedError("HuggingFaceProvider doesn't support text generation")
 
     def set_embedding_model(self, model_id: str, embedding_size: int = None):
+        from sentence_transformers import SentenceTransformer
+
         self.embedding_model_id = model_id
         logger.info(f"Loading embedding model: {model_id}")
 

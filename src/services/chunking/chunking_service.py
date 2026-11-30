@@ -6,7 +6,7 @@ from dtos.chunk_dto import ChunkMetadata
 from dtos.vdb_payload_dto import VDBChunkPayload
 from .chunking_exceptions import ChunkProcessingError
 from typing import List, Dict, Any, Optional, Union, Set, Tuple
-from uuid import uuid4
+from uuid import NAMESPACE_DNS, uuid5
 from azure.ai.documentintelligence.models import AnalyzeResult
 
 logger = get_logger(__name__)
@@ -49,7 +49,7 @@ class ChunkingService:
             seen_text_hashes.add(text_hash)
 
             metadata = ChunkMetadata(
-                chunk_id=str(uuid4()),
+                chunk_id=str(uuid5(NAMESPACE_DNS, f"lecture:{lecture_id}:{chunk_count + 1}")),
                 lecture_id=lecture_id,
                 lecture_name=lecture_name,
                 course_id=course_id,
@@ -72,11 +72,11 @@ class ChunkingService:
         try:
 
             sections = self._get(prepared_content, "sections", [])
-            
+            used_paras_indices: Set[int] = set()
+
             for section in sections:
-                
+
                 elements = self._get(section, "elements", [])
-                used_paras_indices = set()
                 section_parts: List[str] = []
                 page_numbers: Set[int] = set()
                 for element_id in elements:
@@ -204,10 +204,6 @@ class ChunkingService:
                     chunk_parts.append(extracted_text)
         
         return "".join(chunk_parts), page_number,returned_idx
-
-
-def get_chunking_service() -> ChunkingService:
-    return ChunkingService()
 
 
     

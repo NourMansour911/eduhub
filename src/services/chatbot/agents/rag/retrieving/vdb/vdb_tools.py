@@ -1,11 +1,9 @@
 from typing import List
 
-from fastapi import Depends
-
 from enums.vdb_collection_enum import VDBCollectionEnum
 from dtos.vdb_payload_dto import VDBSearchResultPayload
 from ...states import StepOutput, FailureInfo
-from .search_service import SearchService, get_search_service
+from .search_service import SearchService
 from helpers.logger import get_chatbot_logger
 
 logger = get_chatbot_logger(__name__)
@@ -264,9 +262,3 @@ class VDBTools:
 			content=content,
 			failure_info=failure_info,
 		)
-
-
-def get_vdb_tools(
-	search_service: SearchService = Depends(get_search_service),
-) -> VDBTools:
-	return VDBTools(search_service=search_service)

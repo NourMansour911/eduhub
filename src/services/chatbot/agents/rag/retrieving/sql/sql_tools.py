@@ -1,8 +1,5 @@
 from typing import Any
 
-from fastapi import Depends
-
-from core.request_dependencies import get_embedding_client
 from integrations.llm import LLMInterface
 
 from ...states import StepOutput, FailureInfo
@@ -258,9 +255,3 @@ class SQLTools:
 			content=content,
 			failure_info=failure_info,
 		)
-
-
-def get_sql_tools(
-	embedding_client: LLMInterface = Depends(get_embedding_client),
-) -> SQLTools:
-	return SQLTools(embedding_client=embedding_client)

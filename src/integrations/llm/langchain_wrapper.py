@@ -13,9 +13,8 @@ class LCOpenAI:
         model: str,
         temperature: float = 0.2,
         max_tokens: int = None,
-        max_retries: int = 3,
+        max_retries: int = 2,
         top_p: float = None,
-        
     ) -> ChatOpenAI:
 
         return ChatOpenAI(

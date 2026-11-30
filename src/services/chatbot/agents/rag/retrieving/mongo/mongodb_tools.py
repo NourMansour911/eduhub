@@ -1,9 +1,6 @@
-from fastapi import Depends
-
 from ...states import StepOutput, FailureInfo
 from services.lectures.lecture_service import LectureService
 from services.summarize.summarize_service import SummarizeService
-from core.request_dependencies import get_lecture_service, get_summarize_service
 from helpers.logger import get_chatbot_logger
 
 logger = get_chatbot_logger(__name__)
@@ -92,13 +89,3 @@ class MongoDBTools:
 			content=content,
 			failure_info=failure_info,
 		)
-
-
-def get_mongodb_tools(
-	lecture_service: LectureService = Depends(get_lecture_service),
-	summarize_service: SummarizeService = Depends(get_summarize_service),
-) -> MongoDBTools:
-	return MongoDBTools(
-		lecture_service=lecture_service,
-		summarize_service=summarize_service,
-	)

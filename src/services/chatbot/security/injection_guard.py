@@ -1,7 +1,5 @@
 from typing import Optional, Literal
 from pydantic import BaseModel
-import torch
-from transformers import AutoTokenizer, AutoModelForSequenceClassification
 
 from helpers.logger import get_chatbot_logger
 
@@ -26,6 +24,10 @@ class InjectionGuard:
         injection_threshold: float = 0.5,
         jailbreak_threshold: float = 0.5,
     ) -> None:
+        import torch
+        from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+        self._torch = torch
         self.hf_token = hf_token
         self.injection_threshold = injection_threshold
         self.jailbreak_threshold = jailbreak_threshold
@@ -57,9 +59,9 @@ class InjectionGuard:
             max_length=512,
         )
 
-        with torch.inference_mode():
+        with self._torch.inference_mode():
             outputs = self.model(**inputs)
-            probabilities = torch.softmax(outputs.logits, dim=-1)[0]
+            probabilities = self._torch.softmax(outputs.logits, dim=-1)[0]
 
         # Label mapping for Prompt-Guard-86M:
         # Index 0: LABEL_0 -> Benign

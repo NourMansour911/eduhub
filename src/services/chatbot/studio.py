@@ -40,6 +40,7 @@ from services.vdb_service.vectordb_service import VDBService
 from services.chatbot.agents.rag.retrieving.vdb.search_service import SearchService
 from services.chatbot.agents.rag.retrieving.vdb.vdb_tools import VDBTools
 from services.chatbot.agents.rag.retrieving.mongo.mongodb_tools import MongoDBTools
+from services.chatbot.agents.rag.retrieving.sql.sql_server_calling import SqlServerCalling
 from services.chatbot.agents.rag.retrieving.sql.sql_tools import SQLTools
 from services.chatbot.agents.rag.builder import build_rag_subgraph
 from services.chatbot.builder import build_chatbot_graph
@@ -87,8 +88,6 @@ summary_llm = lc_openai_client.get_langchain_llm(
 lecture_service = LectureService(
     lecture_repo=lecture_repo,
     doc_intelligence_client=doc_intelligence_client,
-    summary_llm=summary_llm,
-    vdb_client=vdb_client,
     vdb_service=vdb_service,
 )
 summarize_service = SummarizeService(lecture_repo=lecture_repo, summary_llm=summary_llm)
@@ -98,7 +97,10 @@ mongodb_tools = MongoDBTools(
     summarize_service=summarize_service,
 )
 
-sql_tools = SQLTools(embedding_client=embedding_client)
+sql_tools = SQLTools(
+    embedding_client=embedding_client,
+    sql_server_calling=SqlServerCalling(base_url=settings.DB_BASE_URL),
+)
 
 
 chatbot_llm_map = {

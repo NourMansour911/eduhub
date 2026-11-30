@@ -16,7 +16,8 @@ class VectorDBFactory:
             return QdrantDBProvider(
                 distance_method=self.settings.VECTOR_DB_DISTANCE_METHOD,
                 vector_size=self.settings.EMBEDDING_MODEL_SIZE,
-                url=self.settings.QDRANT_URL
+                url=self.settings.QDRANT_URL,
+                storage_path=self.settings.STORAGE_PATH,
             )
         
         raise ValueError(f"Unsupported VectorDB provider: '{provider}'")

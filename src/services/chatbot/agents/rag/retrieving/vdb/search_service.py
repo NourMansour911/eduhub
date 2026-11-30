@@ -1,12 +1,6 @@
 from typing import Any, Dict, List, Optional
 
-from core import Settings, get_settings
-from core.request_dependencies import (
-	get_embedding_client,
-	get_langchain_client,
-	get_vdb_client,
-)
-from fastapi import Depends
+from core import Settings
 from helpers.logger import get_chatbot_logger
 from integrations.llm import LCOpenAI, LLMInterface
 from integrations.vector_db import VectorDBInterface
@@ -31,11 +25,14 @@ class SearchService:
 		embedding_client: LLMInterface,
 		settings: Settings,
 		langchain_client: LCOpenAI,
+		llm_max_retries: int = 2,
 	):
 		self.vdb_client = vdb_client
 		self.embedding_client = embedding_client
 		self.settings = settings
 		self.langchain_client = langchain_client
+		self.llm_max_retries = llm_max_retries
+		self._rewrite_chain = None
 
 	async def search_by_metadata_field(
 		self,
@@ -220,13 +217,15 @@ class SearchService:
 			rewrite_count = 4
 
 		try:
-			llm = self.langchain_client.get_langchain_llm(
-				model=self.settings.get_model_for("rewriter"),
-				temperature=0.2,
-				max_tokens=256,
-			)
-			rewrite_chain = build_query_rewriting_chain(llm)
-			response = await rewrite_chain.ainvoke(
+			if self._rewrite_chain is None:
+				llm = self.langchain_client.get_langchain_llm(
+					model=self.settings.get_model_for("rewriter"),
+					temperature=0.2,
+					max_tokens=256,
+					max_retries=self.llm_max_retries,
+				)
+				self._rewrite_chain = build_query_rewriting_chain(llm)
+			response = await self._rewrite_chain.ainvoke(
 				{
 					"query": query,
 					"rewrite_mode": mode_key,
@@ -262,17 +261,3 @@ class SearchService:
 			merged.append(item)
 
 		return merged
-
-
-def get_search_service(
-	vdb_client: VectorDBInterface = Depends(get_vdb_client),
-	embedding_client: LLMInterface = Depends(get_embedding_client),
-	settings: Settings = Depends(get_settings),
-	langchain_client: LCOpenAI = Depends(get_langchain_client),
-) -> SearchService:
-	return SearchService(
-		vdb_client=vdb_client,
-		embedding_client=embedding_client,
-		settings=settings,
-		langchain_client=langchain_client,
-	)
