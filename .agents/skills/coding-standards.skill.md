@@ -45,6 +45,7 @@ class StepPayload(BaseModel):
 - **Small & Focused**: Functions should perform one single logical task.
 - **Composition over Inheritance**: Favor dependency injection and composable components over deep inheritance hierarchies.
 - **Consistent Naming**: Use snake_case for functions/variables, PascalCase for classes, and UPPER_CASE for constants.
+- **Comments Style (`#` Only)**: Never use `"""..."""` docstrings on classes, functions, or modules. Use `#` comments sparingly and only when explaining a non-obvious *why*.
 
 ---
 
