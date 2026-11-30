@@ -14,30 +14,30 @@ class PlanConfig:
 PLANS: Dict[str, PlanConfig] = {
     "free": PlanConfig(
         name="Free",
-        rpm=5,
-        daily_limit=30,
-        monthly_budget_usd=0.50,
+        rpm=10,
+        daily_limit=60,
+        monthly_budget_usd=2.00,
         model_alias="eduhub/answering-free",
     ),
     "standard": PlanConfig(
         name="Standard",
-        rpm=15,
-        daily_limit=150,
-        monthly_budget_usd=5.00,
+        rpm=25,
+        daily_limit=250,
+        monthly_budget_usd=15.00,
         model_alias="eduhub/answering",
     ),
     "premium": PlanConfig(
         name="Premium",
-        rpm=30,
-        daily_limit=500,
-        monthly_budget_usd=15.00,
+        rpm=60,
+        daily_limit=1000,
+        monthly_budget_usd=50.00,
         model_alias="eduhub/answering-premium",
     ),
 }
 
 
+# Retrieve plan configuration; defaults to free if unspecified or unknown
 def get_user_plan_config(plan_name: Optional[str]) -> PlanConfig:
-    """Retrieve plan configuration. Defaults to 'free' if unspecified or unknown."""
     if not plan_name:
         return PLANS["free"]
     normalized = str(plan_name).lower().strip()

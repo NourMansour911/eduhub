@@ -12,21 +12,21 @@ def test_plan_configuration_retrieval():
     # Test valid plans
     free_plan = get_user_plan_config("free")
     assert free_plan.name == "Free"
-    assert free_plan.rpm == 5
-    assert free_plan.daily_limit == 30
-    assert free_plan.monthly_budget_usd == 0.50
+    assert free_plan.rpm == 10
+    assert free_plan.daily_limit == 60
+    assert free_plan.monthly_budget_usd == 2.00
 
     standard_plan = get_user_plan_config("standard")
     assert standard_plan.name == "Standard"
-    assert standard_plan.rpm == 15
-    assert standard_plan.daily_limit == 150
-    assert standard_plan.monthly_budget_usd == 5.00
+    assert standard_plan.rpm == 25
+    assert standard_plan.daily_limit == 250
+    assert standard_plan.monthly_budget_usd == 15.00
 
     premium_plan = get_user_plan_config("PREMIUM")
     assert premium_plan.name == "Premium"
-    assert premium_plan.rpm == 30
-    assert premium_plan.daily_limit == 500
-    assert premium_plan.monthly_budget_usd == 15.00
+    assert premium_plan.rpm == 60
+    assert premium_plan.daily_limit == 1000
+    assert premium_plan.monthly_budget_usd == 50.00
 
     # Test fallback to free on unknown or None
     assert get_user_plan_config(None).name == "Free"
@@ -118,9 +118,9 @@ async def test_litellm_admin_client_sync():
         mock_post.assert_called_once()
         call_kwargs = mock_post.call_args.kwargs
         assert call_kwargs["json"]["user_id"] == "stu_123"
-        assert call_kwargs["json"]["max_budget"] == 15.00
+        assert call_kwargs["json"]["max_budget"] == 50.00
         assert call_kwargs["json"]["budget_duration"] == "1mo"
-        assert call_kwargs["json"]["rpm_limit"] == 30
+        assert call_kwargs["json"]["rpm_limit"] == 60
 
 
 @pytest.mark.asyncio
