@@ -33,6 +33,8 @@ MODEL_PRICING_PER_1M: Dict[str, tuple[float, float]] = {
     "eduhub/persona": (0.14, 0.28),
     "eduhub/grading": (0.14, 0.28),
     "eduhub/rewriter": (0.14, 0.28),
+    "eduhub/eval": (0.14, 0.28),
+    "eduhub/study-tasks": (0.14, 0.28),
     "gpt-4o-mini": (0.15, 0.60),
     "gpt-4o": (2.50, 10.00),
     "default": (0.15, 0.30),
@@ -62,6 +64,72 @@ def calculate_llm_cost(token_usage_tree: Dict[str, Any]) -> float:
     return round(total_cost, 6)
 
 
+async def run_persona_and_summary_update(
+    *,
+    redis_provider: RedisProvider,
+    summary_chain: Runnable,
+    persona_chain: Runnable,
+    student_id: str,
+    session_id: str,
+    user_query: str,
+    batch_history_str: str,
+    current_persona: str,
+    current_summary: str,
+    run_persona: bool,
+    run_summary: bool,
+) -> None:
+    logger.info(
+        "Starting background update for persona/summary (dynamic mode). run_persona=%s, run_summary=%s",
+        run_persona,
+        run_summary,
+    )
+
+    tasks = []
+    if run_summary:
+        tasks.append(
+            summary_chain.ainvoke(
+                {
+                    "old_summary": current_summary,
+                    "new_messages": batch_history_str,
+                },
+                config={"run_name": "Update Session Summary Chain"},
+            )
+        )
+    else:
+        tasks.append(asyncio.sleep(0))
+
+    if run_persona:
+        tasks.append(
+            persona_chain.ainvoke(
+                {
+                    "user_persona": current_persona,
+                    "messages_history": batch_history_str,
+                    "user_query": user_query,
+                },
+                config={"run_name": "Update Student Persona Chain"},
+            )
+        )
+    else:
+        tasks.append(asyncio.sleep(0))
+
+    new_summary, persona_decision = await asyncio.gather(*tasks)
+
+    collection = await redis_provider.get_collection(user_id=student_id, session_id=session_id)
+    if collection:
+        if run_summary and new_summary:
+            collection.summary = new_summary
+            collection.unsummarized_count = 0
+        if (
+            run_persona
+            and persona_decision
+            and getattr(persona_decision, "should_update", False)
+            and getattr(persona_decision, "updated_persona", None)
+        ):
+            collection.persona = persona_decision.updated_persona
+        await redis_provider.save_collection(collection, session_id=session_id)
+        logger.info("Background update for persona/summary completed successfully.")
+
+
 class ChatPostProcessor:
     def __init__(
         self,
@@ -69,11 +137,15 @@ class ChatPostProcessor:
         evaluation_repo: EvaluationRepo,
         summary_chain: Runnable,
         persona_chain: Runnable,
+        temporal_client: Optional[Any] = None,
+        temporal_task_queue: Optional[str] = None,
     ) -> None:
         self.redis_provider = redis_provider
         self.evaluation_repo = evaluation_repo
         self.summary_chain = summary_chain
         self.persona_chain = persona_chain
+        self.temporal_client = temporal_client
+        self.temporal_task_queue = temporal_task_queue
 
     def update_session_contexts(self, collection: RedisSessionDTO, run_step_outputs: List[Any]) -> None:
         if run_step_outputs:
@@ -226,58 +298,56 @@ class ChatPostProcessor:
         run_summary: bool,
     ) -> None:
         try:
-            logger.info(
-                "Starting background update for persona/summary (dynamic mode). run_persona=%s, run_summary=%s",
-                run_persona,
-                run_summary,
+            await run_persona_and_summary_update(
+                redis_provider=self.redis_provider,
+                summary_chain=self.summary_chain,
+                persona_chain=self.persona_chain,
+                student_id=student_id,
+                session_id=session_id,
+                user_query=user_query,
+                batch_history_str=batch_history_str,
+                current_persona=current_persona,
+                current_summary=current_summary,
+                run_persona=run_persona,
+                run_summary=run_summary,
             )
-
-            tasks = []
-            if run_summary:
-                tasks.append(
-                    self.summary_chain.ainvoke(
-                        {
-                            "old_summary": current_summary,
-                            "new_messages": batch_history_str,
-                        },
-                        config={"run_name": "Update Session Summary Chain"},
-                    )
-                )
-            else:
-                tasks.append(asyncio.sleep(0))
-
-            if run_persona:
-                tasks.append(
-                    self.persona_chain.ainvoke(
-                        {
-                            "user_persona": current_persona,
-                            "messages_history": batch_history_str,
-                            "user_query": user_query,
-                        },
-                        config={"run_name": "Update Student Persona Chain"},
-                    )
-                )
-            else:
-                tasks.append(asyncio.sleep(0))
-
-            new_summary, persona_decision = await asyncio.gather(*tasks)
-
-            collection = await self.redis_provider.get_collection(user_id=student_id, session_id=session_id)
-            if collection:
-                if run_summary and new_summary:
-                    collection.summary = new_summary
-                    collection.unsummarized_count = 0
-                if (
-                    run_persona
-                    and persona_decision
-                    and getattr(persona_decision, "should_update", False)
-                    and getattr(persona_decision, "updated_persona", None)
-                ):
-                    collection.persona = persona_decision.updated_persona
-                await self.redis_provider.save_collection(collection, session_id=session_id)
-                logger.info("Background update for persona/summary completed successfully.")
         except Exception as exc:
             logger.error("Failed background update for persona and summary: %s", exc, exc_info=True)
+
+    async def _dispatch_persona_summary_workflow(
+        self,
+        *,
+        student_id: str,
+        session_id: str,
+        user_query: str,
+        batch_history_str: str,
+        current_persona: str,
+        current_summary: str,
+        run_persona: bool,
+        run_summary: bool,
+    ) -> None:
+        try:
+            from temporal.chatbot_bg.schemas import PersonaSummaryWorkflowInput
+            from temporal.chatbot_bg.workflow import PersonaSummaryUpdateWorkflow
+            from temporal.constants import persona_summary_wf_id
+
+            await self.temporal_client.start_workflow(
+                PersonaSummaryUpdateWorkflow.run,
+                PersonaSummaryWorkflowInput(
+                    student_id=student_id,
+                    session_id=session_id,
+                    user_query=user_query,
+                    batch_history_str=batch_history_str,
+                    current_persona=current_persona,
+                    current_summary=current_summary,
+                    run_persona=run_persona,
+                    run_summary=run_summary,
+                ),
+                id=persona_summary_wf_id(student_id, session_id),
+                task_queue=self.temporal_task_queue,
+            )
+        except Exception as exc:
+            logger.error("Failed to dispatch PersonaSummaryUpdateWorkflow: %s", exc, exc_info=True)
 
     def trigger_background_updates(self, ctx: ChatContext, graph_result: Dict[str, Any]) -> None:
         needs_persona_update = graph_result.get("needs_persona_update", False)
@@ -301,18 +371,20 @@ class ChatPostProcessor:
                 clipped_content = clip_message_content(msg.get("content", ""))
                 batch_history_str += f"{role}: {clipped_content}\n"
 
-            asyncio.create_task(
-                self.update_persona_and_summary_background(
-                    student_id=ctx.student_id,
-                    session_id=ctx.session_id,
-                    user_query=ctx.user_query,
-                    batch_history_str=batch_history_str,
-                    current_persona=collection.persona,
-                    current_summary=collection.summary,
-                    run_persona=needs_persona_update,
-                    run_summary=should_run_summary_now,
-                )
+            payload_kwargs = dict(
+                student_id=ctx.student_id,
+                session_id=ctx.session_id,
+                user_query=ctx.user_query,
+                batch_history_str=batch_history_str,
+                current_persona=collection.persona or "",
+                current_summary=collection.summary or "",
+                run_persona=needs_persona_update,
+                run_summary=should_run_summary_now,
             )
+            if self.temporal_client is not None and self.temporal_task_queue:
+                asyncio.create_task(self._dispatch_persona_summary_workflow(**payload_kwargs))
+            else:
+                asyncio.create_task(self.update_persona_and_summary_background(**payload_kwargs))
 
     async def process(
         self,
