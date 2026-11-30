@@ -27,6 +27,11 @@ os.environ.setdefault("VECTOR_DB_DISTANCE_METHOD", "Cosine")
 os.environ.setdefault("AZURE_DOC_ENDPOINT", "https://test.cognitiveservices.azure.com/")
 os.environ.setdefault("AZURE_DOC_KEY", "test-azure-key")
 os.environ.setdefault("DB_BASE_URL", "http://eduhub.onlinewebshop.net")
+os.environ.setdefault("TEMPORAL_HOST", "localhost")
+os.environ.setdefault("TEMPORAL_PORT", "7233")
+os.environ.setdefault("TEMPORAL_NAMESPACE", "default")
+os.environ.setdefault("TEMPORAL_TASK_QUEUE", "eduhub-main-queue")
+os.environ.setdefault("STUDY_TASKS_MODEL_ID", "eduhub/study-tasks")
 
 for path in (ROOT_DIR, SRC_DIR):
     if str(path) not in sys.path:

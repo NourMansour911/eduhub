@@ -14,11 +14,13 @@ services:
     restart: always
     env_file:
       - ./env/.env.app
+      - ./env/.env.temporal
     depends_on:
       - mongodb
       - qdrant
       - redis
       - litellm
+      - temporal
 
 
   qdrant:
@@ -172,7 +174,7 @@ services:
     volumes:
       - C:/Users/nourm/.cache/huggingface:/root/.cache/huggingface
       - ../storage:/app/storage
-      - ../src:/app/src
+      - ../src:/app
     networks:
       - backend
     restart: always

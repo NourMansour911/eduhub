@@ -51,12 +51,22 @@ class Settings(BaseSettings):
     PERSONA_MODEL_ID: Optional[str] = None
     GRADING_MODEL_ID: Optional[str] = None
     REWRITER_MODEL_ID: Optional[str] = None
+    EVAL_MODEL_ID: Optional[str] = None
+    STUDY_TASKS_MODEL_ID: Optional[str] = None
 
     def get_model_for(self, node: str) -> str:
-        """Return node-specific virtual model ID or fall back to GENERATION_MODEL_ID."""
         field_name = f"{node.upper()}_MODEL_ID"
         specific = getattr(self, field_name, None)
         return specific or self.GENERATION_MODEL_ID
+
+    TEMPORAL_HOST: str
+    TEMPORAL_PORT: int
+    TEMPORAL_NAMESPACE: str
+    TEMPORAL_TASK_QUEUE: str
+
+    @property
+    def temporal_address(self) -> str:
+        return f"{self.TEMPORAL_HOST}:{self.TEMPORAL_PORT}"
 
     EMBEDDING_BACKEND: str
     EMBEDDING_MODEL_ID: str
