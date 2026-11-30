@@ -110,7 +110,7 @@ class ExecutorNode:
 
         step_outputs = list(state.current_attempt_tool_outputs)
         step_outputs_dict = {out.step_id: out for out in step_outputs}
-        runtime_vars = {"student_id": state.student_id}
+        runtime_vars = {"student_id": state.student_id, "session_id": state.session_id}
         
         executed_ids = set(step_outputs_dict.keys())
         steps_to_run = [s for s in planner_output.steps if s.id not in executed_ids]

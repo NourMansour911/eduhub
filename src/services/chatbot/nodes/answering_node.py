@@ -78,6 +78,18 @@ Retrieved Context (Verbatim Sources):
         )
 
         retrieved_context = state.retrieved_context
+        if state.rag_status == "async_dispatched":
+            tasks_summary = ", ".join(
+                f"{t.get('task_type')} for course {t.get('course_id')} ({t.get('message', '')})"
+                for t in state.dispatched_tasks
+            )
+            retrieved_context = (
+                "[SYSTEM NOTICE - ASYNC BACKGROUND TASK DISPATCHED]: "
+                "Confirm warmly that background preparation has started and will appear in the student's "
+                "Student Tasks dashboard once finished. Do NOT invent or output a fake study schedule, "
+                "mock questions, or revision guide inline, and do NOT print raw workflow IDs.\n\n"
+                f"Dispatched Tasks Summary: {tasks_summary}"
+            )
 
         rendered_messages = self.prompt.format_messages(
             user_persona=state.user_persona or "General friendly student.",

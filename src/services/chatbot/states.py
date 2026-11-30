@@ -17,6 +17,7 @@ class ChatbotState(BaseModel):
     messages_history: List[Any] = Field(default_factory=list)
     retrieved_context: Optional[str] = None
     run_step_outputs: List[StepOutput] = Field(default_factory=list)
+    dispatched_tasks: List[Dict[str, Any]] = Field(default_factory=list)
     rag_status: Optional[str] = None
     rag_clarification_question: Optional[str] = None
     rag_error_message: Optional[str] = None

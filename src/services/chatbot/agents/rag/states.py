@@ -69,9 +69,10 @@ class ReflectionDecision(BaseModel):
 
 
 class RAGSubgraphOutput(BaseModel):
-    status: Literal["success", "clarification", "failed"]
+    status: Literal["success", "clarification", "failed", "async_dispatched"]
     retrieved_context: Optional[str] = None
     run_step_outputs: List[StepOutput] = Field(default_factory=list)
+    dispatched_tasks: List[Dict[str, Any]] = Field(default_factory=list)
     clarification_question: Optional[str] = None
     error_message: Optional[str] = None
     rag_llm_usage: Dict[str, Any] = Field(

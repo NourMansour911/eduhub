@@ -15,6 +15,7 @@ from repositories.evaluation_repo import EvaluationRepo
 from repositories.student_persona_repo import StudentPersonaRepo
 from schemas import ChatRequest, ChatResponse
 from schemas.assistant_schema import DeletePersonaResponse
+from schemas.tasks_schema import DispatchedTaskResponse
 from services.chatbot.agents.rag.builder import build_rag_subgraph
 from services.chatbot.agents.rag.retrieving.mongo.mongodb_tools import MongoDBTools
 from services.chatbot.agents.rag.retrieving.sql.sql_server_calling import SqlServerCalling
@@ -32,7 +33,9 @@ from services.chatbot.security.guardrail_pipeline import GuardrailPipeline
 from services.lectures.lecture_service import LectureService
 from services.service_exceptions import NotFoundError, ProcessingError
 from services.session.session_exceptions import SessionNotFoundError
+from services.session.session_service import delete_student_persona_record
 from services.summarize.summarize_service import SummarizeService
+from services.tasks.task_dispatch_service import TaskDispatchService
 
 logger = get_chatbot_logger(__name__)
 
@@ -53,6 +56,11 @@ class ChatbotService:
         guardrail_pipeline: Optional[GuardrailPipeline] = None,
         rate_limiter: Optional[UserRateLimiter] = None,
         litellm_admin: Optional[LiteLLMAdminClient] = None,
+        summary_chain: Optional[Runnable] = None,
+        persona_chain: Optional[Runnable] = None,
+        temporal_client: Optional[Any] = None,
+        temporal_task_queue: Optional[str] = None,
+        task_dispatch_service: Optional[TaskDispatchService] = None,
     ) -> None:
         sql_server_calling = SqlServerCalling(base_url=settings.DB_BASE_URL)
         self.sql_tools = SQLTools(embedding_client=embedding_client, sql_server_calling=sql_server_calling)
@@ -63,6 +71,9 @@ class ChatbotService:
         self.student_persona_repo = student_persona_repo
         self.prompt_registry = prompt_registry
         self.guardrail_pipeline = guardrail_pipeline
+        self.summary_chain = summary_chain
+        self.persona_chain = persona_chain
+        self.task_dispatch_service = task_dispatch_service
 
         self._init_graph_and_chains(
             lc_openai_client=lc_openai_client,
@@ -85,6 +96,8 @@ class ChatbotService:
             evaluation_repo=self.evaluation_repo,
             summary_chain=self.summary_chain,
             persona_chain=self.persona_chain,
+            temporal_client=temporal_client,
+            temporal_task_queue=temporal_task_queue,
         )
 
     def _init_graph_and_chains(
@@ -149,6 +162,7 @@ class ChatbotService:
             sql_tools=self.sql_tools,
             redis_provider=self.redis_provider,
             prompt_map=prompt_map,
+            task_dispatch_service=self.task_dispatch_service,
         )
         self.chatbot_graph: Runnable = build_chatbot_graph(
             llm_map=llm_map,
@@ -156,15 +170,27 @@ class ChatbotService:
             redis_provider=self.redis_provider,
             prompt_map=prompt_map,
         )
-        self.summary_chain = build_summary_chain(
-            llm_map["summary"],
-            prompt=self.prompt_registry.get("session-summary") if self.prompt_registry else None,
-        )
-        self.persona_chain = build_persona_chain(
-            llm_map["persona"],
-            prompt=self.prompt_registry.get("persona") if self.prompt_registry else None,
-        )
+        if self.summary_chain is None:
+            self.summary_chain = build_summary_chain(
+                llm_map["summary"],
+                prompt=self.prompt_registry.get("session-summary") if self.prompt_registry else None,
+            )
+        if self.persona_chain is None:
+            self.persona_chain = build_persona_chain(
+                llm_map["persona"],
+                prompt=self.prompt_registry.get("persona") if self.prompt_registry else None,
+            )
         self.generation_model_id = settings.GENERATION_MODEL_ID
+
+    def _dispatch_guardrail_evaluation(self, ctx: ChatContext) -> None:
+        asyncio.create_task(
+            self.post_processor.push_guardrail_evaluation(
+                ctx=ctx,
+                action=ctx.guardrail_action or "blocked",
+                violation_type=ctx.guardrail_violation_type,
+                score=ctx.guardrail_score,
+            )
+        )
 
     async def chat(self, payload: ChatRequest, student_id: str, session_id: str) -> ChatResponse:
         ctx = await self.preflight.prepare_context(
@@ -174,14 +200,7 @@ class ChatbotService:
         )
 
         if ctx.is_guardrail_blocked:
-            asyncio.create_task(
-                self.post_processor.push_guardrail_evaluation(
-                    ctx=ctx,
-                    action=ctx.guardrail_action or "blocked",
-                    violation_type=ctx.guardrail_violation_type,
-                    score=ctx.guardrail_score,
-                )
-            )
+            self._dispatch_guardrail_evaluation(ctx)
             return ChatResponse(ai_response=ctx.guardrail_response)
 
         try:
@@ -200,7 +219,9 @@ class ChatbotService:
         ai_reply = graph_result.get("response") or "I'm sorry, I could not generate a response."
         logger.info("Chatbot graph result response: %s", ai_reply)
 
-        response_obj = ChatResponse(ai_response=ai_reply)
+        raw_dispatched = graph_result.get("dispatched_tasks") or []
+        dispatched_tasks = [DispatchedTaskResponse.model_validate(item) for item in raw_dispatched] or None
+        response_obj = ChatResponse(ai_response=ai_reply, dispatched_tasks=dispatched_tasks)
         cleaned_reply = response_obj.ai_response
 
         await self.post_processor.process(
@@ -229,14 +250,7 @@ class ChatbotService:
             return
 
         if ctx.is_guardrail_blocked:
-            asyncio.create_task(
-                self.post_processor.push_guardrail_evaluation(
-                    ctx=ctx,
-                    action=ctx.guardrail_action or "blocked",
-                    violation_type=ctx.guardrail_violation_type,
-                    score=ctx.guardrail_score,
-                )
-            )
+            self._dispatch_guardrail_evaluation(ctx)
             blocked_reply = ctx.guardrail_response or "I cannot process this request due to safety policies."
             yield f"data: {json.dumps({'token': blocked_reply}, ensure_ascii=False)}\n\n"
             yield f"data: {json.dumps({'done': True, 'full_response': blocked_reply}, ensure_ascii=False)}\n\n"
@@ -287,7 +301,11 @@ class ChatbotService:
             yield f"data: {json.dumps({'error': err_msg}, ensure_ascii=False)}\n\n"
             return
 
-        yield f"data: {json.dumps({'done': True, 'full_response': accumulated_text}, ensure_ascii=False)}\n\n"
+        done_payload: Dict[str, Any] = {"done": True, "full_response": accumulated_text}
+        raw_dispatched = graph_final_state.get("dispatched_tasks") or []
+        if raw_dispatched:
+            done_payload["dispatched_tasks"] = raw_dispatched
+        yield f"data: {json.dumps(done_payload, ensure_ascii=False)}\n\n"
 
         try:
             await self.post_processor.process(
@@ -311,65 +329,9 @@ class ChatbotService:
                 payload.update(exc.details)
         return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
-    async def _get_and_cache_student_courses(self, student_id: str, collection: RedisSessionDTO) -> str:
-        return await self.preflight.get_and_cache_student_courses(student_id, collection)
-
-    def _update_session_contexts(self, collection: RedisSessionDTO, run_step_outputs: List[Any]) -> None:
-        self.post_processor.update_session_contexts(collection, run_step_outputs)
-
-    async def _push_evaluation(self, **kwargs: Any) -> None:
-        await self.post_processor.push_evaluation(**kwargs)
-
-    async def _update_persona_and_summary_background(self, **kwargs: Any) -> None:
-        await self.post_processor.update_persona_and_summary_background(**kwargs)
-
     async def delete_student_persona(self, user_id: str) -> DeletePersonaResponse:
-        user_id = (user_id or "").strip()
-        if not user_id:
-            raise ChatbotValidationError(
-                message="User ID is required.",
-                details={"user_id": user_id},
-            )
-
-        logger.info("Persona deletion request initiated for user: %s", user_id)
-
-        try:
-            has_active = await self.redis_provider.has_active_sessions(user_id)
-            if has_active:
-                raise ProcessingError(
-                    message=(
-                        f"Cannot delete persona for user '{user_id}' because there are active sessions running in Redis. "
-                        "Please end all active sessions first using the session router, then try again."
-                    ),
-                    details={"user_id": user_id, "reason": "active_sessions_exist"},
-                )
-
-            persona_doc = await self.student_persona_repo.get_persona_by_student_id(user_id)
-            if persona_doc is None:
-                raise NotFoundError(
-                    message=f"No persona found for user '{user_id}' to delete.",
-                    details={"user_id": user_id},
-                )
-
-            deleted = await self.student_persona_repo.delete_persona(user_id)
-            if not deleted:
-                raise ProcessingError(
-                    message=f"Failed to delete persona for user '{user_id}'.",
-                    details={"user_id": user_id},
-                )
-
-            logger.info("Successfully deleted persona for user: %s", user_id)
-            return DeletePersonaResponse(
-                user_id=user_id,
-                deleted=True,
-                message=f"Persona for user '{user_id}' has been successfully deleted.",
-            )
-
-        except (NotFoundError, ProcessingError, ChatbotValidationError):
-            raise
-        except Exception as exc:
-            logger.exception("Unexpected error while deleting persona for user %s", user_id)
-            raise ProcessingError(
-                message="An unexpected error occurred during persona deletion.",
-                details={"user_id": user_id, "error": str(exc)},
-            ) from exc
+        return await delete_student_persona_record(
+            user_id=user_id,
+            redis_provider=self.redis_provider,
+            student_persona_repo=self.student_persona_repo,
+        )

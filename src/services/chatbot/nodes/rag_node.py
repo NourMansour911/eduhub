@@ -32,6 +32,7 @@ class RAGNode:
         return {
             "retrieved_context": retriving_results.retrieved_context,
             "run_step_outputs": retriving_results.run_step_outputs,
+            "dispatched_tasks": retriving_results.dispatched_tasks,
             "rag_status": retriving_results.status,
             "rag_clarification_question": retriving_results.clarification_question,
             "rag_error_message": retriving_results.error_message,
