@@ -35,26 +35,26 @@ ChatbotService.chat() / chat_stream()
   ├── 1. ChatPreflightHandler.prepare_context()
   │     ├── Input validation (query length ≤ 1000 chars, student_id, session_id)
   │     ├── Load RedisSessionDTO from Redis
-  │     ├── Plan rate limits check (RPM, Daily Limit)
-  │     ├── LiteLLM hard budget check
+  │     ├── Plan rate limits check (UserRateLimiter: RPM & daily quota)
+  │     ├── LiteLLM monthly budget check (LiteLLMAdminClient.check_user_budget)
   │     ├── GuardrailPipeline evaluation (Injection / Jailbreak / Off-topic gate)
   │     ├── Retrieve/cache student_courses (Redis-first, SQL fallback)
   │     └── Format messages_history & package ChatContext
   │
   ├── 2. LangGraph Execution
   │     ├── chat: ainvoke()
-  │     └── chat_stream: astream_events() token-by-token
+  │     └── chat_stream: astream_events() token-by-token (+ done event with dispatched_tasks)
   │     │
   │     ▼
-  │   [Orchestrator] ── route_to_rag ──► [RAG Node] ──► [Answering (Nova)]
-  │         └──────── direct_answer ────────────────► [Answering (Nova)]
+  │   [Orchestrator] ── route_to_rag ──► [RAG Subgraph] ──► [Answering (Nova, plan-routed)]
+  │         └──────── direct_answer ──────────────────────► [Answering (Nova, plan-routed)]
   │
-  └── 3. ChatPostProcessor.process() (Temporal Activity-ready)
+  └── 3. ChatPostProcessor.process()
         ├── Append user/assistant messages to Redis session
         ├── Persist run_step_outputs to Redis contexts
         ├── Save RedisSessionDTO to Redis
-        ├── push_evaluation() [fire-and-forget → MongoDB]
-        └── trigger_background_updates() [persona & summary chains if flagged]
+        ├── push_evaluation() [fire-and-forget → MongoDB eval_sessions with turn_type & USD cost]
+        └── Temporal PersonaSummaryUpdateWorkflow [if threshold met; asyncio task fallback if detached]
 ```
 
 ---
@@ -177,7 +177,7 @@ HumanMessage(user_query)
 | Summary | `chains/summary_chain.py` | 0.2 | Incremental merge of old summary + new interactions into a rolling session summary |
 | Persona | `chains/persona_chain.py` | 0.1 | Classifies whether the persona document needs updating; outputs `PersonaUpdateDecision` with `should_update` + `updated_persona` |
 
-Both chains run **in the background** via `asyncio.create_task` after the HTTP response is returned, avoiding any latency impact on the user.
+Both chains are dispatched **asynchronously** via Temporal's [`PersonaSummaryUpdateWorkflow`](../../temporal/chatbot_bg/workflow.py) after the HTTP response returns (with an in-process `asyncio.create_task` fallback when `temporal_client` is not attached), avoiding latency impact while surviving API restarts.
 
 ---
 
@@ -185,14 +185,16 @@ Both chains run **in the background** via `asyncio.create_task` after the HTTP r
 
 | Event | API | What Happens |
 |---|---|---|
-| Session Start | `POST /session/start` | Load persona doc from MongoDB → write to Redis |
-| Chat | `POST /assistant/chat` | Read `RedisSessionDTO` from Redis → run graph → update persona/summary → write back to Redis |
-| Session End | `POST /session/end` | Archive session summary to Qdrant (semantic index) → upsert persona to MongoDB → clear Redis |
+| Session Start | `POST /session/{user_id}/{session_id}/start` | Load persona doc from MongoDB → sync LiteLLM budget & create Redis session |
+| Chat | `POST /assistant/chat/{user_id}/{session_id}` | Preflight checks → read `RedisSessionDTO` → run two-level graph → post-process & schedule Temporal BG updates |
+| Plan Update | `PATCH /user/{user_id}/plan` | Update subscription tier (`free`, `standard`, `premium`) across LiteLLM & active Redis sessions |
+| Session End | `POST /session/{user_id}/{session_id}/end` | Temporal `EndSessionWorkflow`: summarize → embed Qdrant `sessions` → upsert MongoDB persona → clear Redis |
 
 ### RedisSessionDTO Fields
 
 | Field | Description |
 |---|---|
+| `plan` | Active subscription tier (`free`, `standard`, `premium`) governing rate limits & answering model |
 | `messages` | Full message history `[{role, content}]` (last 6 injected into graph) |
 | `persona` | Student persona string (loaded from MongoDB, updated in-session) |
 | `summary` | Rolling session summary |
@@ -218,6 +220,7 @@ ChatbotState
 ├── user_query                  str
 ├── student_id                  str
 ├── session_id                  str
+├── user_plan                   str             # "free" | "standard" | "premium" (routes AnsweringNode model)
 ├── student_courses             str
 ├── user_persona                str | None
 ├── session_summary             str | None
@@ -227,41 +230,44 @@ ChatbotState
 ├── messages_history            List[Any]       # last 6 messages from Redis
 ├── retrieved_context           str | None
 ├── run_step_outputs            List[StepOutput]   # current turn → saved to Redis
-├── rag_status                  str | None      # "route_to_rag" | "direct_answer" | "clarification" | "failed"
+├── dispatched_tasks            List[Dict]         # Temporal student task receipts (ChatResponse / SSE)
+├── rag_status                  str | None      # "success" | "direct_answer" | "async_dispatched" | "clarification" | "failed"
 ├── rag_clarification_question  str | None
 ├── rag_error_message           str | None
 ├── response                    str | None
-├── llm_usage                   Dict | None     # token counts
-└── llm_metadata                Dict | None     # model name, finish_reason, fingerprint
+└── llm_usage_breakdown         Dict[str, Any]  # hierarchical per-node usage & metadata tree (includes total)
 ```
 
 ---
 
-## Evaluation Pipeline (Fire-and-Forget)
+## Evaluation Pipeline (Fire-and-Forget + Temporal Offline Judge)
 
-After every chat response, `_push_evaluation()` is dispatched as a background `asyncio.create_task`. It constructs and persists an `EvaluationModel` document to MongoDB with four structured layers:
+After every chat response (and guardrail short-circuit), `push_evaluation()` / `push_guardrail_evaluation()` records an `EvaluationModel` document in MongoDB (`eval_sessions`) tagged by `turn_type` (`rag_answer`, `direct_answer`, `async_dispatched`, `clarification`, `failed`, `guardrail_greeting`, `guardrail_blocked`):
 
 | Layer | Contents |
 |---|---|
-| `RequestLayer` | `user_query`, `session_id`, `student_id`, `context_data` (persona + summary) |
-| `RetrievalLayer` | `final_context` (formatted retrieved context string), `raw_documents` (raw `StepOutput` list) |
-| `GenerationLayer` | `final_answer`, `parameters` (model id + temperature), `metadata` (finish_reason, fingerprint) |
-| `PerformanceLayer` | `latency_ms` (full graph wall-clock time), `token_usage` (prompt/completion/total) |
-
-This enables offline RAG evaluation, quality monitoring, and response auditing without impacting request latency.
+| `RequestLayer` | `user_query`, `session_id`, `student_id`, `context_data` (persona, summary, guardrail metadata) |
+| `RetrievalLayer` | `final_context` (formatted retrieved context string), `raw_documents` (raw `StepOutput` list), `config` |
+| `GenerationLayer` | `final_answer` |
+| `PerformanceLayer` | `latency_ms` (full graph wall-clock time), `token_usage` (hierarchical node tree), `cost` (calculated USD) |
+| `EvaluationMetricsLayer` | Offline judge scores populated asynchronously by Temporal [`RAGEvalWorkflow`](../../temporal/evaluation/workflow.py) (`is_evaluated`, `metrics`, `judge_info`) |
 
 ---
 
 ## LLM Map
 
-Built in `ChatbotService.__init__` and passed to `build_chatbot_graph`. This is the single place to tune model configs per component:
+Built in `ChatbotService._init_graph_and_chains()` from `core.plans.PLANS` and `Settings.get_model_for()`:
 
 | Key | Temperature | Used By |
 |---|---|---|
-| `orchestrator` | 0.0 | OrchestratorNode — deterministic routing decisions |
-| `answering` | 0.7 | AnsweringNode (Nova) — creative, natural responses |
-| `summary` | 0.2 | `summary_chain` — controlled rolling summary generation |
-| `persona` | 0.1 | `persona_chain` — near-deterministic persona update decisions |
+| `orchestrator` | 0.0 | `OrchestratorNode` — deterministic routing (`eduhub/router`) |
+| `answering_free` | 0.7 | `AnsweringNode` for Free plan (`eduhub/answering-free`) |
+| `answering_standard` | 0.7 | `AnsweringNode` for Standard plan (`eduhub/answering`) |
+| `answering_premium` | 0.7 | `AnsweringNode` for Premium plan (`eduhub/answering-premium`) |
+| `summary` | 0.2 | `summary_chain` — controlled rolling summary generation (`eduhub/summary`) |
+| `persona` | 0.1 | `persona_chain` — near-deterministic persona update decisions (`eduhub/persona`) |
+
+When `rag_status == "async_dispatched"`, `AnsweringNode` switches context to a system notice instructing Nova to confirm background task initiation warmly without fabricating schedules/quizzes inline or leaking raw internal IDs; the structured receipt flows separately via `ChatResponse.dispatched_tasks` and SSE `done` events.
 
 The RAG subgraph builds its own internal `rag_llm_map` from the same `lc_openai_client`.
 
@@ -298,6 +304,6 @@ Builds the full two-level graph for LangGraph Studio visualization. Uses a `Mock
 
 | Exception | HTTP Status | When Used |
 |---|---|---|
-| `ChatbotValidationError` | 422 | Empty/too-long query, missing student_id or session_id |
+| `ChatbotValidationError` | 400 | Empty/too-long query, missing student_id or session_id |
 | `ChatbotProcessingError` | 500 | Graph invocation failure |
 | `ChatbotExternalError` | 502 | External dependency failures (DB, LLM) |

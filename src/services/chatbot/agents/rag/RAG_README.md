@@ -74,7 +74,8 @@ graph TD
     START --> Planner
     Planner -- "status: plan" --> Executor
     Planner -- "status: clarification" --> Finalize
-    Executor --> Reflection
+    Executor -- "all steps source == temporal succeeded" --> Finalize
+    Executor -- "retrieval / failed steps" --> Reflection
     Reflection -- "decision: success" --> Finalize
     Reflection -- "decision: replan (attempt < 2)" --> Planner
     Reflection -- "decision: replan (attempt >= 2)" --> Finalize
@@ -86,10 +87,10 @@ graph TD
 
 | Node | Has LLM? | Role |
 |---|---|---|
-| **Planner** | ✅ (temp=0.1) | Converts the user query into a typed DAG of tool steps |
-| **Executor** | ❌ | Resolves dependencies, runs tools concurrently via `asyncio.gather` |
-| **Reflection** | ✅ (temp=0.0) | Classifies whether the retrieved data is sufficient |
-| **Finalize** | ❌ | Aggregates all contexts, deduplicates, and emits the final output |
+| **Planner** | ✅ (temp=0.1) | Converts the user query into a typed DAG of retrieval or Temporal dispatch steps |
+| **Executor** | ❌ | Resolves `$student_id`/`$session_id`/`$step_*` args, runs tools concurrently via `asyncio.gather` |
+| **Reflection** | ✅ (temp=0.0) | Classifies whether retrieved data is sufficient (skipped when all steps succeed with `source == "temporal"`) |
+| **Finalize** | ❌ | Aggregates contexts, collects `dispatched_tasks`, emits `"success"` / `"async_dispatched"` / `"clarification"` |
 
 ---
 
@@ -134,7 +135,7 @@ This means:
 - A step that depends on another runs **only after** that dependency's output is written to `step_outputs_dict`.
 - A tool crash or failure immediately halts the remaining queue and hands off to Reflection.
 
-**Variable resolution:** Before calling each tool, the Executor resolves every `$`-prefixed argument using a path traversal parser. `$step_1.lectures[0].id` is parsed token-by-token (`.key`, `[index]`, `['key']`) against the live `step_outputs_dict`, enabling the Planner to chain steps without ever touching runtime values.
+**Variable resolution:** Before calling each tool, the Executor resolves every `$`-prefixed argument: runtime context variables (`$student_id`, `$session_id`) are injected from `RAGSubgraphState`, while step-chaining paths like `$step_1.lectures[0].id` are parsed token-by-token (`.key`, `[index]`, `['key']`) against the live `step_outputs_dict`, enabling the Planner to chain steps without ever touching runtime values.
 
 **Traceability:** Every tool call receives an injected `step_id` so that the full audit trail maps cleanly back to the original plan.
 
@@ -220,7 +221,14 @@ The final candidate pool is sent to Cohere's `rerank-english-v3.0` cross-encoder
 
 If no Cohere API key is configured, the system gracefully falls back to the raw RRF-ranked candidates.
 
-### 5. Relevance Score Threshold Filtering
+### 5. Client-Side Transient Resilience (`tenacity`)
+To isolate transient network/429 glitches from replanning loops without introducing double-retries inside Temporal workers:
+- `SqlServerCalling` retries transient HTTP errors (`429`, `5xx`, timeouts) up to 3 attempts with exponential backoff (`0.3s`–`2.0s`).
+- `Reranker` (`rerank-english-v3.0`) retries transient Cohere API failures up to 3 attempts.
+- `QdrantDBProvider` retries idempotent read RPCs (`_query_points_with_retry`, `_scroll_with_retry`) up to 3 attempts and stays synchronized across processes via shared disk BM25 snapshots.
+- `SearchService(llm_max_retries=...)` uses `2` client retries in interactive chat and `0` when called inside Temporal workers (`StudentStudyService`) so Temporal's `RetryPolicy` owns worker backoff cleanly.
+
+### 6. Relevance Score Threshold Filtering
 
 After reranking, each VDB tool applies a per-tool relevance threshold before accepting results:
 
@@ -276,6 +284,16 @@ Tools are registered by name in `RAGSubgraph.__init__` and described to the Plan
 | `get_course_details_by_course_id` | Metadata for a course (doctor, hours, price) |
 | `get_all_course_lectures_by_course_id` | Ordered list of all lectures in a course `[{id, title}]` |
 
+### Temporal Async Student Workflows (`WorkflowTools`, `source = "temporal"`)
+
+| Tool | Dispatches | Use Case |
+|---|---|---|
+| `dispatch_course_study_plan_workflow` | `CourseStudyPlanWorkflow` | Multi-day personalized study schedule across an enrolled course |
+| `dispatch_course_quiz_workflow` | `CourseQuizWorkflow` | Multi-lecture mock exam (MCQ & Essay with model answers and citations) |
+| `dispatch_weakness_remediation_workflow` | `WeaknessRemediationWorkflow` | Historical gap diagnosis across past evaluations/sessions + targeted revision pack |
+
+All three tools delegate through the shared `TaskDispatchService` (performing LiteLLM budget and SQL enrollment preflight before enqueueing in Temporal) and auto-resolve `$student_id` and `$session_id`. When they succeed, `_route_after_executor` skips `ReflectionNode` and `_finalize_node` sets `status="async_dispatched"` with structured `dispatched_tasks`.
+
 ---
 
 ## State Schema
@@ -284,17 +302,18 @@ Tools are registered by name in `RAGSubgraph.__init__` and described to the Plan
 
 ```
 RAGSubgraphState
-├── user_query              str
-├── student_id              str
-├── session_id              str
-├── student_courses         str          # compact enrolled-courses string
-├── messages_history        List[Any]    # recent conversation turns
-├── past_attempts_tool_outputs  List[StepOutput]   # merged outputs from earlier replan attempts
-├── current_attempt_tool_outputs List[StepOutput]  # outputs from the current execution round
-├── planner_output          PlannerOutput | None
-├── reflection_decision     ReflectionDecision | None
-├── retriving_results       RAGSubgraphOutput | None
-└── plan_attempts_count     int          # 1 → 2 (hard replan cap)
+├── user_query                   str
+├── student_id                   str
+├── session_id                   str
+├── student_courses              str          # compact enrolled-courses string
+├── messages_history             List[Any]    # recent conversation turns
+├── past_attempts_tool_outputs   List[StepOutput]   # merged outputs from earlier replan attempts
+├── current_attempt_tool_outputs List[StepOutput]   # outputs from the current execution round
+├── planner_output               PlannerOutput | None
+├── reflection_decision          ReflectionDecision | None
+├── retriving_results            RAGSubgraphOutput | None
+├── plan_attempts_count          int          # 1 → 2 (hard replan cap)
+└── llm_usage_per_node           Dict[str, Any]   # usage + metadata keyed by node (planner_1, reflection_1)
 ```
 
 **Key Pydantic models:**
@@ -304,7 +323,7 @@ RAGSubgraphState
 - **`StepOutput`** — `{step_id, tool_name, tool_args, source, content, failure_info?}`
 - **`FailureInfo`** — `{message, clarification_message?, explanation?}`
 - **`ReflectionDecision`** — `{decision, reason, clarification_question?}`
-- **`RAGSubgraphOutput`** — `{status, retrieved_context?, run_step_outputs, clarification_question?, error_message?}`
+- **`RAGSubgraphOutput`** — `{status ("success" | "clarification" | "failed" | "async_dispatched"), retrieved_context?, run_step_outputs, dispatched_tasks, clarification_question?, error_message?, rag_llm_usage}`
 
 ---
 

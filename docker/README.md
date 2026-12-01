@@ -1,211 +1,112 @@
-# Docker Setup for EduHub
+# Docker Setup for EduHub (`docker/`)
 
-This directory contains the Docker setup for the EduHub project with a pre-built image and all required services (API, MongoDB, Qdrant, Redis).
+This directory contains the local build-and-run Docker Compose setup for the full EduHub distributed backend: FastAPI API, unified Temporal worker, Temporal Server + Web UI, LiteLLM AI Gateway, Qdrant, MongoDB, and Redis.
+
+For a pull-only deployment using the prebuilt image (`nourmansour41/eduhub:latest`), see [`../deploy/README.md`](../deploy/README.md).
 
 ---
 
-## Quick Start: Using the Pre-built Image
-
-The easiest way to get started is with the pre-built Docker image (`nourmansour41/eduhub:latest`) and the included `docker-compose.example.yml`:
+## Quick Start (Local Development Stack)
 
 ```bash
-# 1. Copy the example compose file
-cp docker-compose.example.yml docker-compose.yml
+# 1. Copy the example compose file if setting up fresh
+cp docker/docker-compose.example.yml docker/docker-compose.yml
 
-# 2. Create environment files
-cd env
-cp .env.example.app .env.app
-cp .env.example.mongodb .env.mongodb
-cp .env.example.redis .env.redis
-cd ..
-
-# 3. Start all services
-docker compose up -d
-```
-
-That's it! All services will start automatically.
-
-## What You Get
-
-The `docker-compose.example.yml` sets up these services:
-
-| Service | Image | Purpose | Port |
-|---------|-------|---------|------|
-| **API** | `nourmansour41/eduhub:latest` | FastAPI backend with Uvicorn | 81 |
-| **MongoDB** | `mongo:7.0` | Document database | 27017 |
-| **Qdrant** | `qdrant/qdrant:latest` | Vector database for embeddings | 6333 |
-| **Redis** | `redis:7-alpine` | Cache & session store | 6379 |
-
-All services run on the `eduhub-network` bridge network and persist data using named volumes.
-
-## Accessing Services
-
-Once running, access your services here:
-
-- **API**: http://localhost:81
-- **API Documentation**: http://localhost:81/docs
-- **Qdrant Dashboard**: http://localhost:6333/dashboard
-- **MongoDB**: `mongodb://localhost:27017` (credentials from `.env.mongodb`)
-- **Redis**: `redis://localhost:6379` (password from `.env.redis`)
-
-## Environment Files
-
-Create environment files in the `docker/env/` folder. The compose file reads these automatically:
-
-```bash
+# 2. Create environment files from templates
 cd docker/env
 cp .env.example.app .env.app
 cp .env.example.mongodb .env.mongodb
 cp .env.example.redis .env.redis
-```
+cp .env.example.litellm .env.litellm
+cp .env.example.temporal .env.temporal
+cp .env.example.grafana .env.grafana   # optional monitoring
+cd ../..
 
-**Keep secrets out of version control!** The example envs are for local testing only.
-
----
-
-## Building Your Own Image
-
-If you want to build the API image locally instead of using the pre-built one, follow this section.
-
-### How the Image is Built
-
-The image is created using a **multi-stage Dockerfile** (`docker/api/Dockerfile`) that optimizes for size and speed:
-
-1. **Builder Stage**: Installs build tools and compiles Python dependencies (heavy compilation happens here)
-2. **Runtime Stage**: Copies only the compiled wheels and source code (no build tools included)
-
-This keeps the final image small and fast.
-
-### Build Details
-
-- **Constraints file**: `constraints-docker.txt` pins dependency versions for reproducible builds
-- **spaCy model**: Downloads `en_core_web_sm` during build (requires internet, takes time)
-- **PyTorch CPU**: Uses CPU wheel index to avoid CUDA bloat
-- **Build time**: ~5-10 minutes depending on internet and system
-
-### Building Locally
-
-From the project root:
-
-```bash
-# Build the API image
-docker build -f docker/api/Dockerfile -t eduhub-api:local ..
-
-# Or use compose to build and start
+# 3. Populate API keys & database credentials in docker/env/.env.*, then build and start
 docker compose -f docker/docker-compose.yml up --build -d
 ```
 
-Then update `docker-compose.yml` to use your local image:
+---
 
-```yaml
-services:
-  api:
-    image: eduhub-api:local  # Instead of nourmansour41/eduhub:latest
+## Services Architecture (`docker-compose.example.yml`)
+
+All services communicate over the `backend` bridge network:
+
+| Service | Image / Build | Purpose | Host Port |
+|---|---|---|---|
+| **api** | Build (`docker/api/Dockerfile`) | FastAPI REST & SSE server (`uvicorn` on `81`) | `81` |
+| **temporal-worker** | Build (`docker/api/Dockerfile`) | Unified worker (`python -m workers.temporal_worker`) polling `eduhub-main-queue` | — |
+| **temporal** | `temporalio/auto-setup:1.26.2` | Temporal Server workflow engine | `7233` |
+| **temporal-db** | `postgres:16-alpine` | Durable Temporal workflow history database | `5433` -> `5432` |
+| **temporal-ui** | `temporalio/ui:2.33.0` | Temporal Web UI for inspecting runs & schedules | `8088` -> `8080` |
+| **litellm** | `ghcr.io/berriai/litellm:main-stable` | LiteLLM AI Gateway (`docker/litellm/litellm_config.yaml`) | `4000` |
+| **litellm-db** | `postgres:16-alpine` | LiteLLM spend, plan budget & key tracking DB | `5432` |
+| **qdrant** | `qdrant/qdrant:v1.17` | Vector DB for dense embeddings + BM25 sparse vectors | `6333`, `6334` |
+| **mongodb** | `mongo:7-jammy` | Primary document store (`--auth` enabled) | `27017` |
+| **redis** | `redis:7.4` | Active chat sessions & RPM/daily rate limiter (`--appendonly yes`) | `6379` |
+
+---
+
+## Accessing Services
+
+- **API**: http://localhost:81
+- **Swagger / OpenAPI Docs**: http://localhost:81/docs
+- **Temporal Web UI**: http://localhost:8088
+- **LiteLLM Proxy Health**: http://localhost:4000/health
+- **Qdrant Dashboard**: http://localhost:6333/dashboard
+- **MongoDB**: `mongodb://localhost:27017` (credentials from `.env.mongodb`)
+- **Redis**: `redis://localhost:6379` (password from `.env.redis`)
+
+---
+
+## Shared Storage & Code Mounting
+
+Both `api` and `temporal-worker` mount:
+- `../src:/app` for rapid development iteration
+- `../storage:/app/storage` so **Claim-Check staging JSON files**, **BM25 snapshots (`storage/bm25/`)**, and **structured logs (`storage/logs/app.log`, `temporal.log`, etc.)** remain synchronized across both containers
+- `${HF_CACHE_DIR:-~/.cache/huggingface}:/root/.cache/huggingface` so local HuggingFace guardrail weights (`Prompt-Guard-86M`) do not re-download on container restarts
+
+---
+
+## Building & Operations
+
+### Build Details (`docker/api/Dockerfile`)
+- **Multi-stage build** separating wheel compilation (`builder`) from a lean runtime image
+- **Constraints pinning**: `constraints-docker.txt` for reproducible builds
+- **spaCy + CPU PyTorch**: Installs `en_core_web_sm` and CPU PyTorch wheels to avoid CUDA image bloat
+
+### Common Commands (Run from Project Root)
+
+```bash
+# Start full stack
+docker compose -f docker/docker-compose.yml up -d
+
+# Rebuild API and Temporal worker after dependency/code changes
+docker compose -f docker/docker-compose.yml up --build -d api temporal-worker
+
+# Tail live worker or API logs
+docker compose -f docker/docker-compose.yml logs -f --tail=200 api temporal-worker
+
+# Bring databases & Temporal/LiteLLM up before app containers
+docker compose -f docker/docker-compose.yml up -d mongodb qdrant redis litellm-db temporal-db
+docker compose -f docker/docker-compose.yml up -d litellm temporal temporal-ui
+docker compose -f docker/docker-compose.yml up -d api temporal-worker
 ```
 
 ---
 
-## Advanced Usage
+## Volumes & Data Management
 
-### Build & Run
-
-From the project root run (recommended):
-
-```bash
-# Build and start all services in background
-docker compose -f docker/docker-compose.yml up --build -d
-
-# Tail logs
-docker compose -f docker/docker-compose.yml logs -f --tail=200 api
-```
-
-Or from inside the `docker/` folder:
+Named volumes created by the stack:
+`eduhub_qdrant_data`, `eduhub_mongodata`, `eduhub_redis_data`, `litellm_pgdata`, `temporal_pgdata`.
 
 ```bash
-cd docker
-docker compose up --build -d
-```
-
-To start only core services:
-
-```bash
-docker compose -f docker/docker-compose.yml up -d api mongodb qdrant redis
-```
-
-If you run into dependency/startup ordering issues, start databases first then the app:
-
-```bash
-# Start DBs first
-docker compose -f docker/docker-compose.yml up -d mongodb qdrant redis
-# Wait for readiness (adjust sleep as needed)
-sleep 20
-# Start API
-docker compose -f docker/docker-compose.yml up -d --build api
-```
-
-### Development Workflow
-
-The API container is built with source copied into the image at build time. After code changes, rebuild the image:
-
-```bash
-# Rebuild API only
-docker compose -f docker/docker-compose.yml up -d --build api
-
-# Or build locally
-docker build -f docker/api/Dockerfile -t eduhub-api:local ..
-```
-
----
-
-## Volumes and Data Management
-
-The compose uses named volumes for data persistence. Useful commands:
-
-```bash
-# List volumes
+# Inspect or manage volumes
 docker volume ls
+docker volume inspect docker_eduhub_mongodata
 
-# Inspect a specific volume
-docker volume inspect eduhub_mongo_data
-
-# Remove a single volume
-docker volume rm eduhub_mongo_data
-
-# Prune unused volumes (destructive)
-docker volume prune
-```
-
-To backup a named volume to a tar file:
-
-```bash
-docker run --rm -v eduhub_mongo_data:/volume -v $(pwd):/backup alpine sh -c "cd /volume && tar cvf /backup/mongo_backup.tar ."
-```
-
----
-
-## Troubleshooting
-
-- Check container status and logs:
-
-```bash
-docker compose -f docker/docker-compose.yml ps
-docker compose -f docker/docker-compose.yml logs --tail=200 api
-docker compose -f docker/docker-compose.yml logs --tail=200 mongodb
-docker compose -f docker/docker-compose.yml logs --tail=200 qdrant
-docker compose -f docker/docker-compose.yml logs --tail=200 redis
-```
-
-- **API won't connect to DB**: Verify `.env` files have correct values and service names match `docker-compose.yml`
-- **spaCy or torch fails during build**: Re-run with more resources or pin versions that have pre-built wheels
-- **Services won't start**: Check container logs; database startup may need time before API connects
-
----
-
-## Security & Cleanup
-
-- The provided example envs are for **local testing only**—rotate or remove secrets before sharing code
-- To remove all containers and named volumes for a clean start:
-
-```bash
+# Clean teardown (destroys persisted database volumes!)
 docker compose -f docker/docker-compose.yml down -v --remove-orphans
 ```
+
+**Keep secrets out of version control!** Only `.env.example.*` templates should be committed (`docker/.gitignore` ignores populated `.env.*` secrets).
