@@ -26,6 +26,7 @@ class StudentWorkflowActivities:
         try:
             return await coro
         except Exception as exc:
+            # ServiceException and Temporal ActivityWorker already log failures; avoid duplicate logs
             raise to_temporal_error(exc) from exc
 
     @activity.defn

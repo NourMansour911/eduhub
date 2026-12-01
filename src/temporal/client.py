@@ -19,7 +19,7 @@ from temporalio.exceptions import ActivityError, ApplicationError
 
 from core.app_exceptions import AppException
 from core.settings import Settings
-from helpers.logger import get_logger
+from helpers.logger import configure_temporal_logging, get_logger
 
 logger = get_logger(__name__)
 
@@ -70,6 +70,7 @@ EDUHUB_DATA_CONVERTER = DataConverter(payload_converter_class=PydanticPayloadCon
 
 
 async def create_temporal_client(settings: Settings) -> Client:
+    configure_temporal_logging()
     logger.info(
         "Connecting to Temporal Server at %s (namespace=%s)...",
         settings.temporal_address,

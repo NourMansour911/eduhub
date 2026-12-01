@@ -48,6 +48,7 @@ class BatchGradingWorkflow:
             )
 
             self._status = "grading"
+            workflow.logger.info(f"BatchGradingWorkflow grading {self._total_items} items")
             all_results: List[GradingResponse] = []
 
             for start in range(0, len(input_dto.items), _GRADING_SUB_BATCH_SIZE):

@@ -28,6 +28,7 @@ with workflow.unsafe.imports_passed_through():
 
 
 async def _mark_failed(workflow_id: str, exc: Exception) -> None:
+    # Workflow exception propagation is logged automatically by Temporal; only log if cleanup fails
     try:
         await workflow.execute_activity_method(
             StudentWorkflowActivities.mark_artifact_failed,
@@ -79,6 +80,7 @@ class CourseStudyPlanWorkflow:
     async def run(self, input_dto: StudyPlanWorkflowInput) -> WorkflowArtifactOutputDTO:
         try:
             self._progress = WorkflowProgressDTO(stage="running", message="Loading course syllabus and persona")
+            workflow.logger.info(f"Starting CourseStudyPlanWorkflow for course='{input_dto.course_id}'")
             await workflow.execute_activity_method(
                 StudentWorkflowActivities.mark_artifact_running,
                 input_dto.workflow_id,
@@ -182,6 +184,7 @@ class CourseQuizWorkflow:
     async def run(self, input_dto: CourseQuizWorkflowInput) -> WorkflowArtifactOutputDTO:
         try:
             self._progress = WorkflowProgressDTO(stage="running", message="Loading course syllabus")
+            workflow.logger.info(f"Starting CourseQuizWorkflow for course='{input_dto.course_id}'")
             await workflow.execute_activity_method(
                 StudentWorkflowActivities.mark_artifact_running,
                 input_dto.workflow_id,
@@ -285,6 +288,7 @@ class WeaknessRemediationWorkflow:
                 total_steps=4,
                 message="Loading course syllabus and student history",
             )
+            workflow.logger.info(f"Starting WeaknessRemediationWorkflow for course='{input_dto.course_id}'")
             await workflow.execute_activity_method(
                 StudentWorkflowActivities.mark_artifact_running,
                 input_dto.workflow_id,

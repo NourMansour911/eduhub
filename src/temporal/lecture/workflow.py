@@ -50,6 +50,7 @@ class StoreLectureWorkflow:
         self._lecture_id = payload.lecture_id
         self._status = "running"
         self._stage = "checking_duplicates"
+        workflow.logger.info(f"Starting StoreLectureWorkflow for lecture_id='{payload.lecture_id}'")
 
         await workflow.execute_activity_method(
             LectureActivities.check_lecture_not_exists,
@@ -112,6 +113,9 @@ class StoreLectureWorkflow:
         except Exception as exc:
             self._error = str(exc)
             if self._vdb_indexed:
+                workflow.logger.warning(
+                    f"StoreLectureWorkflow rolling back Qdrant vectors for lecture_id='{payload.lecture_id}': {exc}"
+                )
                 self._stage = "rolling_back_vdb"
                 await workflow.execute_activity_method(
                     LectureActivities.rollback_qdrant_lecture,
@@ -152,7 +156,10 @@ class DeleteLectureWorkflow:
                 retry_policy=VDB_DELETE_RETRY,
             )
             return DeleteLectureWorkflowResult(deleted_count=staged.deleted_count)
-        except Exception:
+        except Exception as exc:
+            workflow.logger.warning(
+                f"DeleteLectureWorkflow restoring Mongo snapshot after Qdrant delete failure: {exc}"
+            )
             await workflow.execute_activity_method(
                 LectureActivities.restore_mongo_lectures,
                 staged.staging_path,

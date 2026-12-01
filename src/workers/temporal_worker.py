@@ -15,7 +15,7 @@ if "SSL_CERT_FILE" in os.environ and not os.path.exists(os.environ["SSL_CERT_FIL
 from temporalio.worker import Worker
 
 from core.container import ServiceContainer, build_container, close_container
-from helpers.logger import get_logger
+from helpers.logger import configure_temporal_logging, get_logger
 from temporal.chatbot_bg import ChatbotBGActivities, PersonaSummaryUpdateWorkflow
 from temporal.evaluation import EvalActivities, RAGEvalWorkflow
 from temporal.grading import BatchGradingWorkflow, GradingActivities
@@ -123,6 +123,7 @@ def build_worker_registrations(
 
 
 async def main() -> None:
+    configure_temporal_logging()
     container = await build_container(settings, include_chatbot=False, connect_temporal=True)
     if container.temporal_client is None:
         raise RuntimeError("Temporal client failed to initialize in temporal_worker.")

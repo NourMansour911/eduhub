@@ -5,7 +5,6 @@ from temporalio.exceptions import ApplicationError
 
 from dtos.vdb_payload_dto import VDBChunkPayload
 from enums.vdb_collection_enum import VDBCollectionEnum
-from helpers.logger import get_logger
 from models import LectureModel
 from services.chunking.chunking_service import ChunkingService
 from services.embedding.embedding_service import ChunkEmbeddingService
@@ -21,8 +20,6 @@ from .schemas import (
     LectureStagingResultDTO,
     StoreLectureWorkflowInput,
 )
-
-logger = get_logger(__name__)
 
 _EMBED_BATCH_SIZE = 25
 
@@ -142,7 +139,7 @@ class LectureActivities:
                     total_indexed += len(texts)
                 activity.heartbeat(f"indexed {total_indexed}/{len(chunk_payloads)}")
 
-            logger.info(
+            activity.logger.info(
                 "Stored %d chunks in VDB",
                 total_indexed,
                 extra={"lecture_id": payload.lecture_id, "collection": collection_name},
