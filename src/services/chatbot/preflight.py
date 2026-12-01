@@ -1,4 +1,5 @@
 import json
+import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, Tuple
 
@@ -30,6 +31,7 @@ class ChatContext:
     guardrail_action: Optional[str] = None
     guardrail_violation_type: Optional[str] = None
     guardrail_score: float = 0.0
+    guardrail_latency_ms: float = 0.0
 
 
 class ChatPreflightHandler:
@@ -101,12 +103,6 @@ class ChatPreflightHandler:
         if self.litellm_admin:
             has_budget, current_spend, max_b = await self.litellm_admin.check_user_budget(student_id)
             if not has_budget:
-                logger.warning(
-                    "ChatPreflightHandler: Pre-flight budget check failed for student '%s'. Spend=$%.4f >= Max=$%.2f.",
-                    student_id,
-                    current_spend,
-                    max_b,
-                )
                 raise ChatbotValidationError(
                     message=f"You have exhausted your monthly plan budget (${current_spend:.2f} of ${max_b:.2f}). Please upgrade your plan to continue.",
                     details={
@@ -120,9 +116,11 @@ class ChatPreflightHandler:
 
     async def evaluate_guardrails(
         self, user_query: str, collection: RedisSessionDTO, session_id: str
-    ) -> Tuple[bool, Optional[str], Optional[str], Optional[str], float]:
+    ) -> Tuple[bool, Optional[str], Optional[str], Optional[str], float, float]:
         if self.guardrail_pipeline is not None:
+            _t0 = time.perf_counter()
             guardrail_decision = await self.guardrail_pipeline.evaluate(user_query)
+            guardrail_latency_ms = round((time.perf_counter() - _t0) * 1000, 2)
             if guardrail_decision.is_blocked:
                 ai_reply = guardrail_decision.response_text or "I cannot process this request due to safety policies."
 
@@ -131,8 +129,9 @@ class ChatPreflightHandler:
                 await self.redis_provider.save_collection(collection, session_id=session_id)
 
                 logger.info(
-                    "ChatPreflightHandler: Query short-circuited by GuardrailPipeline (action=%s).",
+                    "ChatPreflightHandler: Query short-circuited by GuardrailPipeline (action=%s, latency_ms=%.2f).",
                     guardrail_decision.action,
+                    guardrail_latency_ms,
                 )
                 return (
                     True,
@@ -140,8 +139,9 @@ class ChatPreflightHandler:
                     guardrail_decision.action,
                     guardrail_decision.violation_type,
                     guardrail_decision.score,
+                    guardrail_latency_ms,
                 )
-        return False, None, None, None, 0.0
+        return False, None, None, None, 0.0, 0.0
 
     async def get_and_cache_student_courses(self, student_id: str, collection: RedisSessionDTO) -> str:
         if collection.student_courses:
@@ -153,7 +153,6 @@ class ChatPreflightHandler:
             courses = await self.sql_tools.sql_server_calling.get_student_courses(student_id)
             courses_str = format_student_courses(courses)
         except Exception as exc:
-            logger.error("Failed to retrieve student courses from SQL server for student_id=%s: %s", student_id, exc)
             raise ChatbotProcessingError(
                 message=f"Failed to retrieve student courses for student '{student_id}': {exc}",
                 details={"student_id": student_id, "error": str(exc)},
@@ -175,7 +174,7 @@ class ChatPreflightHandler:
         student_plan = await self.check_rate_limits(valid_student_id, collection)
         await self.check_budget(valid_student_id, student_plan)
 
-        is_blocked, guardrail_reply, action, violation_type, score = await self.evaluate_guardrails(
+        is_blocked, guardrail_reply, action, violation_type, score, guardrail_latency_ms = await self.evaluate_guardrails(
             valid_query, collection, valid_session_id
         )
         if is_blocked:
@@ -190,6 +189,7 @@ class ChatPreflightHandler:
                 guardrail_action=action,
                 guardrail_violation_type=violation_type,
                 guardrail_score=score,
+                guardrail_latency_ms=guardrail_latency_ms,
             )
 
         student_courses = await self.get_and_cache_student_courses(valid_student_id, collection)

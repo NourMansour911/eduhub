@@ -44,13 +44,13 @@ class RAGEvalWorkflow:
                 return RAGEvalWorkflowResult(evaluated_count=0, failed_count=0, total_count=0)
 
             self._status = "evaluating"
+            workflow.logger.info(f"Evaluating {self._total_count} RAG sessions")
             for eval_id in eval_ids:
                 try:
                     did_eval = await workflow.execute_activity_method(
                         EvalActivities.evaluate_single_rag_session,
                         eval_id,
                         start_to_close_timeout=timedelta(minutes=2),
-                        heartbeat_timeout=timedelta(seconds=30),
                         retry_policy=LLM_RETRY,
                     )
                     if did_eval:

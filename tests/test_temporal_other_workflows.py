@@ -312,3 +312,74 @@ async def test_rag_eval_workflow_updates_evaluation_repo():
     assert metrics_layer.is_evaluated is True
     assert metrics_layer.metrics["faithfulness"] == 0.95
     assert metrics_layer.judge_info["model"] == "eduhub/eval"
+
+
+@pytest.mark.asyncio
+async def test_rag_eval_workflow_skips_non_rag_and_empty_context_sessions():
+    direct_doc = EvaluationModel(
+        _id="65b1234567890abcdef12346",
+        turn_type="direct_answer",
+        request=RequestLayer(user_query="What courses am I taking?", session_id="s1", student_id="u1"),
+        retrieval=RetrievalLayer(final_context=""),
+        generation=GenerationLayer(final_answer="You are enrolled in CS101."),
+        performance=PerformanceLayer(latency_ms=85.0),
+    )
+    legacy_empty_doc = EvaluationModel(
+        _id="65b1234567890abcdef12347",
+        request=RequestLayer(user_query="Can you clarify?", session_id="s1", student_id="u1"),
+        retrieval=RetrievalLayer(final_context="   "),
+        generation=GenerationLayer(final_answer="Which lecture did you mean?"),
+        performance=PerformanceLayer(latency_ms=90.0),
+    )
+
+    docs_by_id = {
+        "65b1234567890abcdef12346": direct_doc,
+        "65b1234567890abcdef12347": legacy_empty_doc,
+    }
+
+    eval_repo = MagicMock()
+    eval_repo.get_unevaluated_sessions = AsyncMock(return_value=[direct_doc, legacy_empty_doc])
+    eval_repo.get_eval_session_by_id = AsyncMock(side_effect=lambda eid: docs_by_id[eid])
+    eval_repo.update_evaluation_results = AsyncMock(return_value=True)
+
+    eval_llm = MagicMock()
+    eval_llm.with_structured_output = MagicMock(return_value=MagicMock())
+
+    acts = EvalActivities(
+        evaluation_repo=eval_repo,
+        eval_llm=eval_llm,
+        judge_model_name="eduhub/eval",
+    )
+    acts.judge_chain = MagicMock()
+    acts.judge_chain.ainvoke = AsyncMock()
+
+    async with await WorkflowEnvironment.start_time_skipping(
+        data_converter=EDUHUB_DATA_CONVERTER
+    ) as env:
+        async with Worker(
+            env.client,
+            task_queue=_TEST_QUEUE,
+            workflows=[RAGEvalWorkflow],
+            activities=[acts.fetch_unevaluated_eval_ids, acts.evaluate_single_rag_session],
+        ):
+            res = await env.client.execute_workflow(
+                RAGEvalWorkflow.run,
+                RAGEvalWorkflowInput(limit=10),
+                id="rag-eval-skip-test",
+                task_queue=_TEST_QUEUE,
+            )
+
+    assert res.total_count == 2
+    assert res.evaluated_count == 0
+    assert res.failed_count == 0
+    acts.judge_chain.ainvoke.assert_not_awaited()
+    assert eval_repo.update_evaluation_results.await_count == 2
+
+    first_metrics = eval_repo.update_evaluation_results.call_args_list[0].args[1]
+    second_metrics = eval_repo.update_evaluation_results.call_args_list[1].args[1]
+    assert first_metrics.is_evaluated is True
+    assert first_metrics.skipped_reason == "direct_answer"
+    assert first_metrics.metrics == {}
+    assert second_metrics.is_evaluated is True
+    assert second_metrics.skipped_reason == "empty_retrieved_context"
+    assert second_metrics.metrics == {}

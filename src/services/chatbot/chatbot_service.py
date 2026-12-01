@@ -186,9 +186,10 @@ class ChatbotService:
         asyncio.create_task(
             self.post_processor.push_guardrail_evaluation(
                 ctx=ctx,
-                action=ctx.guardrail_action or "blocked",
+                action=ctx.guardrail_action or "block_injection",
                 violation_type=ctx.guardrail_violation_type,
                 score=ctx.guardrail_score,
+                latency_ms=ctx.guardrail_latency_ms,
             )
         )
 
@@ -210,7 +211,6 @@ class ChatbotService:
             )
             latency_ms = round((time.perf_counter() - _t0) * 1000, 2)
         except Exception as exc:
-            logger.exception("Chatbot graph invocation failed")
             raise ChatbotProcessingError(
                 message="Chatbot graph execution failed",
                 details={"student_id": student_id, "session_id": session_id, "error": str(exc)},

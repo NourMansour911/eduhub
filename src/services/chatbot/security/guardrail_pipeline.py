@@ -14,7 +14,8 @@ class GuardrailDecision(BaseModel):
     action: Literal[
         "proceed",
         "block_injection",
-        "short_circuit_boundary",
+        "short_circuit_greeting",
+        "short_circuit_off_topic",
     ] = "proceed"
     response_text: Optional[str] = None
     violation_type: Optional[str] = None
@@ -64,11 +65,20 @@ class GuardrailPipeline:
         # Tier 2: Dialog Boundary Detection (NeMo Guardrails with local embeddings)
         nemo_result: Optional[NemoRailResult] = await self.nemo_rails.evaluate(clean_query)
         if nemo_result is not None and nemo_result.is_intercepted:
-            logger.info("GuardrailPipeline: Short-circuiting query via Tier 2 (NeMo).")
+            if nemo_result.rail_name == "greeting":
+                logger.info("GuardrailPipeline: Short-circuiting pure greeting via Tier 2 (NeMo).")
+                return GuardrailDecision(
+                    is_blocked=True,
+                    action="short_circuit_greeting",
+                    response_text=nemo_result.response_text,
+                )
+
+            logger.info("GuardrailPipeline: Short-circuiting off-topic query via Tier 2 (NeMo).")
             return GuardrailDecision(
                 is_blocked=True,
-                action="short_circuit_boundary",
+                action="short_circuit_off_topic",
                 response_text=nemo_result.response_text,
+                violation_type="off_topic",
             )
 
         # Passed all guardrails: query is safe and in-scope for LangGraph

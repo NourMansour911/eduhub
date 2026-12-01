@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Optional, Set
+from typing import Literal, Optional, Set
 from pydantic import BaseModel
 from nemoguardrails import LLMRails, RailsConfig
 from nemoguardrails.testing import fake_model
@@ -11,6 +11,7 @@ logger = get_chatbot_logger(__name__)
 
 class NemoRailResult(BaseModel):
     is_intercepted: bool
+    rail_name: Optional[Literal["greeting", "off_topic"]] = None
     response_text: str = ""
 
 
@@ -72,9 +73,15 @@ class NemoRailsManager:
 
         # Check if any interception rail (greeting / off topic) was activated
         if any(name in INTERCEPT_RAIL_NAMES for name in activated_rails):
+            matched_rail: Optional[Literal["greeting", "off_topic"]] = None
+            if "greeting" in activated_rails:
+                matched_rail = "greeting"
+            elif "off topic" in activated_rails:
+                matched_rail = "off_topic"
             logger.info("NemoRailsManager: Query intercepted by rail: '%s' (activated=%s)", clean_query[:60], activated_rails)
             return NemoRailResult(
                 is_intercepted=True,
+                rail_name=matched_rail,
                 response_text=content_clean,
             )
 

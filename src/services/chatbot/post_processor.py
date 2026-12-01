@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timezone
 import json
 from typing import Any, Dict, List, Optional
 from langchain_core.runnables import Runnable
@@ -50,18 +51,32 @@ def calculate_llm_cost(token_usage_tree: Dict[str, Any]) -> float:
         if node_name == "total" or not isinstance(node_data, dict):
             continue
 
-        usage = node_data.get("usage") or {}
-        metadata = node_data.get("metadata") or {}
-        model_name = metadata.get("model") or "default"
+        if "usage" in node_data and isinstance(node_data["usage"], dict):
+            usage = node_data["usage"]
+            metadata = node_data.get("metadata") or {}
+            model_name = metadata.get("model") or "default"
 
-        prompt_tokens = usage.get("prompt_tokens") or 0
-        completion_tokens = usage.get("completion_tokens") or 0
+            prompt_tokens = usage.get("prompt_tokens") or 0
+            completion_tokens = usage.get("completion_tokens") or 0
 
-        pricing = MODEL_PRICING_PER_1M.get(model_name, MODEL_PRICING_PER_1M["default"])
-        node_cost = (prompt_tokens * pricing[0] + completion_tokens * pricing[1]) / 1_000_000.0
-        total_cost += node_cost
+            pricing = MODEL_PRICING_PER_1M.get(model_name, MODEL_PRICING_PER_1M["default"])
+            total_cost += (prompt_tokens * pricing[0] + completion_tokens * pricing[1]) / 1_000_000.0
+        else:
+            # Recurse into nested subgraph breakdowns (e.g. rag -> planner_1, reflection_1)
+            total_cost += calculate_llm_cost(node_data)
 
     return round(total_cost, 6)
+
+
+def classify_chat_turn_type(rag_status: Optional[str], context: str) -> str:
+    has_context = bool((context or "").strip())
+    if rag_status == "success" and has_context:
+        return "rag_answer"
+    if rag_status in ("clarification", "async_dispatched", "failed"):
+        return rag_status
+    if rag_status == "direct_answer":
+        return "direct_answer"
+    return "rag_answer" if has_context else "direct_answer"
 
 
 async def run_persona_and_summary_update(
@@ -181,6 +196,7 @@ class ChatPostProcessor:
         summary: Optional[str] = None,
         llm_usage_breakdown: Optional[Dict[str, Any]] = None,
         latency_ms: Optional[float] = None,
+        rag_status: Optional[str] = None,
     ) -> None:
         try:
             retrieval_config: Dict[str, Any] = {}
@@ -203,8 +219,20 @@ class ChatPostProcessor:
                 }
 
             calculated_cost = calculate_llm_cost(llm_usage_breakdown or {})
+            turn_type = classify_chat_turn_type(rag_status, context)
+            if turn_type == "rag_answer":
+                evaluation_layer = EvaluationMetricsLayer(is_evaluated=False)
+            else:
+                evaluation_layer = EvaluationMetricsLayer(
+                    is_evaluated=True,
+                    evaluated_at=datetime.now(timezone.utc),
+                    skipped_reason=turn_type,
+                    judge_info={"framework": "system_rule", "skipped_reason": turn_type},
+                    metrics={},
+                )
 
             doc = EvaluationModel(
+                turn_type=turn_type,
                 request=RequestLayer(
                     user_query=user_query,
                     session_id=session_id,
@@ -227,9 +255,14 @@ class ChatPostProcessor:
                     token_usage=llm_usage_breakdown or {},
                     cost=calculated_cost,
                 ),
+                evaluation=evaluation_layer,
             )
             await self.evaluation_repo.add_eval_session(doc)
-            logger.info("Evaluation session pushed to MongoDB (cost=$%.6f USD).", calculated_cost)
+            logger.info(
+                "Evaluation session pushed to MongoDB (turn_type=%s, cost=$%.6f USD).",
+                turn_type,
+                calculated_cost,
+            )
         except Exception as exc:
             logger.warning("Failed to push evaluation session to MongoDB: %s", exc)
 
@@ -239,9 +272,15 @@ class ChatPostProcessor:
         action: str,
         violation_type: Optional[str] = None,
         score: float = 0.0,
+        latency_ms: float = 0.0,
     ) -> None:
         try:
+            is_greeting = action == "short_circuit_greeting"
+            turn_type = "guardrail_greeting" if is_greeting else "guardrail_blocked"
+            blocked_flag = 0.0 if is_greeting else 1.0
+
             doc = EvaluationModel(
+                turn_type=turn_type,
                 request=RequestLayer(
                     user_query=ctx.user_query,
                     session_id=ctx.session_id,
@@ -262,7 +301,7 @@ class ChatPostProcessor:
                     final_answer=ctx.guardrail_response or "",
                 ),
                 performance=PerformanceLayer(
-                    latency_ms=15.0,
+                    latency_ms=latency_ms,
                     token_usage={
                         "guardrail": {
                             "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
@@ -277,12 +316,17 @@ class ChatPostProcessor:
                 ),
                 evaluation=EvaluationMetricsLayer(
                     is_evaluated=True,
-                    judge_info={"framework": "guardrail_pipeline"},
-                    metrics={"blocked": 1.0, "violation_score": score},
+                    evaluated_at=datetime.now(timezone.utc),
+                    judge_info={"framework": "guardrail_pipeline", "action": action},
+                    metrics={"blocked": blocked_flag, "violation_score": score},
                 ),
             )
             await self.evaluation_repo.add_eval_session(doc)
-            logger.info("Guardrail interception evaluation logged to MongoDB (action=%s).", action)
+            logger.info(
+                "Guardrail interception evaluation logged to MongoDB (turn_type=%s, action=%s).",
+                turn_type,
+                action,
+            )
         except Exception as exc:
             logger.warning("Failed to push guardrail evaluation to MongoDB: %s", exc)
 
@@ -415,6 +459,7 @@ class ChatPostProcessor:
                 summary=ctx.collection.summary,
                 llm_usage_breakdown=graph_result.get("llm_usage_breakdown") or {},
                 latency_ms=latency_ms,
+                rag_status=graph_result.get("rag_status"),
             )
         )
 

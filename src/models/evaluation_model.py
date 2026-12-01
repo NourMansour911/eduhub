@@ -108,6 +108,10 @@ class PerformanceLayer(BaseModel):
 class EvaluationMetricsLayer(BaseModel):
     is_evaluated: bool = Field(default=False, description="Flag indicating whether an evaluation run has executed")
     evaluated_at: Optional[datetime] = Field(None, description="Timestamp of when the evaluation occurred")
+    skipped_reason: Optional[str] = Field(
+        default=None,
+        description="Reason LLM evaluation was skipped for non-RAG turns",
+    )
     judge_info: Dict[str, Any] = Field(
         default_factory=dict, 
         description="Metadata on the judge model or framework used (e.g. gpt-4o, ragas 0.2.0)"
@@ -121,6 +125,10 @@ class EvaluationMetricsLayer(BaseModel):
 
 class EvaluationModel(MongoDocumentModel):
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    turn_type: Optional[str] = Field(
+        default=None,
+        description="Turn classification: rag_answer, direct_answer, clarification, async_dispatched, failed, guardrail_greeting, guardrail_blocked",
+    )
     request: RequestLayer
     retrieval: RetrievalLayer
     generation: GenerationLayer

@@ -27,6 +27,11 @@ class EvaluationRepo:
                 "name": "eval_is_evaluated_idx",
                 "unique": False,
             },
+            {
+                "key": [("evaluation.is_evaluated", 1), ("created_at", 1)],
+                "name": "eval_pending_created_idx",
+                "unique": False,
+            },
         ]
 
     async def init_collection(self) -> None:
@@ -65,16 +70,32 @@ class EvaluationRepo:
         return EvaluationModel.model_validate(doc) if doc else None
 
     async def get_unevaluated_sessions(self, limit: int = 100) -> List[EvaluationModel]:
-        cursor = self.collection.find({"evaluation.is_evaluated": False}).limit(limit)
+        cursor = (
+            self.collection
+            .find({"evaluation.is_evaluated": False})
+            .sort("created_at", 1)
+            .limit(max(1, limit))
+        )
         sessions: List[EvaluationModel] = []
         async for doc in cursor:
             sessions.append(EvaluationModel.model_validate(doc))
         return sessions
 
-    async def get_recent_student_sessions(self, student_id: str, limit: int = 30) -> List[EvaluationModel]:
+    async def get_recent_student_sessions(
+        self,
+        student_id: str,
+        limit: int = 30,
+        include_guardrail_turns: bool = False,
+    ) -> List[EvaluationModel]:
+        query: Dict[str, Any] = {"request.student_id": student_id}
+        if not include_guardrail_turns:
+            # Exclude blocked/greeting guardrail interceptions from academic history lookups
+            query["turn_type"] = {"$nin": ["guardrail_blocked", "guardrail_greeting"]}
+            query["request.context_data.guardrail_action"] = {"$exists": False}
+
         cursor = (
             self.collection
-            .find({"request.student_id": student_id})
+            .find(query)
             .sort("created_at", -1)
             .limit(max(1, limit))
         )

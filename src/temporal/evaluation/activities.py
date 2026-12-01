@@ -5,14 +5,11 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_openai import ChatOpenAI
 from temporalio import activity
 
-from helpers.logger import get_logger
 from models.evaluation_model import EvaluationMetricsLayer
 from repositories.evaluation_repo import EvaluationRepo
 from temporal.constants import to_temporal_error
 
 from .schemas import RAGEvalJudgeOutput
-
-logger = get_logger(__name__)
 
 _EVAL_JUDGE_PROMPT = ChatPromptTemplate.from_messages([
     (
@@ -20,9 +17,7 @@ _EVAL_JUDGE_PROMPT = ChatPromptTemplate.from_messages([
         (
             "You are an objective RAG evaluation judge. Score the assistant's response strictly "
             "from 0.0 to 1.0 on faithfulness (groundedness in retrieved context), answer_relevancy "
-            "(directly answering the user query), and context_precision (relevance of retrieved context). "
-            "If retrieved context is empty, judge faithfulness strictly based on whether the answer "
-            "claims unverified retrieved facts."
+            "(directly answering the user query), and context_precision (relevance of retrieved context)."
         ),
     ),
     (
@@ -65,10 +60,35 @@ class EvalActivities:
             if doc is None or doc.evaluation.is_evaluated:
                 return False
 
+            final_context = (doc.retrieval.final_context or "").strip()
+            is_non_rag_turn = (
+                (doc.turn_type is not None and doc.turn_type != "rag_answer")
+                or not final_context
+            )
+            if is_non_rag_turn:
+                skipped_reason = doc.turn_type or "empty_retrieved_context"
+                skip_metrics = EvaluationMetricsLayer(
+                    is_evaluated=True,
+                    evaluated_at=datetime.now(timezone.utc),
+                    skipped_reason=skipped_reason,
+                    judge_info={
+                        "framework": "system_rule",
+                        "skipped_reason": skipped_reason,
+                    },
+                    metrics={},
+                )
+                await self.evaluation_repo.update_evaluation_results(eval_id, skip_metrics)
+                activity.logger.info(
+                    "Skipped non-RAG session '%s' from LLM judge (reason=%s).",
+                    eval_id,
+                    skipped_reason,
+                )
+                return False
+
             judge_output: RAGEvalJudgeOutput = await self.judge_chain.ainvoke(
                 {
                     "user_query": doc.request.user_query,
-                    "final_context": (doc.retrieval.final_context or "").strip() or "No retrieved context.",
+                    "final_context": final_context,
                     "final_answer": doc.generation.final_answer,
                 },
                 config={
@@ -92,7 +112,6 @@ class EvalActivities:
                 },
             )
             updated = await self.evaluation_repo.update_evaluation_results(eval_id, eval_metrics)
-            activity.heartbeat(f"evaluated {eval_id}")
             return updated
         except Exception as exc:
             raise to_temporal_error(exc) from exc
