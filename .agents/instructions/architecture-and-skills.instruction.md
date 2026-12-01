@@ -39,4 +39,5 @@ Load the corresponding skill from `.agents/skills/*.skill.md` when working on sp
 | **Exceptions** | `error-handling.skill.md` | AppException -> ServiceException hierarchy |
 | **Orchestrator** | `workflow-orchestration.skill.md` | Deciding Service vs. Orchestrator |
 | **Temporal** | `temporal-workflows.skill.md` | Temporal workflows, activity classes, workers, shared DI container |
+| **Logging** | `logging.skill.md` | App/Chatbot/Integrations/Temporal loggers, sandbox safety, zero duplicate logs |
 | **Code Standards** | `coding-standards.skill.md` | Pydantic v2 typing, schemas, FailureInfo |
