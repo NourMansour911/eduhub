@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     PROMPT_FETCH_REMOTE: bool = True
     OPENAI_API_URL: str
     OPENAI_API_KEY: str
+    OPENROUTER_API_KEY_EVAL: Optional[str] = None
 
     # LiteLLM Gateway Administration
     LITELLM_ADMIN_URL: str = "http://litellm:4000"

@@ -39,12 +39,21 @@ SUMMARY_MODEL_ID=eduhub/summary
 PERSONA_MODEL_ID=eduhub/persona
 GRADING_MODEL_ID=eduhub/grading
 REWRITER_MODEL_ID=eduhub/rewriter
+EVAL_MODEL_ID=eduhub/eval
+STUDY_TASKS_MODEL_ID=eduhub/study-tasks
 
 
 EMBEDDING_BACKEND=HF
 # EMBEDDING_MODEL_ID=BAAI/bge-base-en-v1.5
 EMBEDDING_MODEL_ID=intfloat/multilingual-e5-base
 EMBEDDING_MODEL_SIZE=768
+
+# Temporal Configuration
+TEMPORAL_HOST=temporal
+TEMPORAL_PORT=7233
+TEMPORAL_NAMESPACE=default
+TEMPORAL_TASK_QUEUE=eduhub-main-queue
+
 
 
 VECTOR_DB_BACKEND=QDRANT

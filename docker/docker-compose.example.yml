@@ -1,3 +1,18 @@
+# ====================================================================
+# EduHub Docker Compose Example Setup
+# --------------------------------------------------------------------
+# Quick Start:
+# 1. Copy the example environment files under `docker/env/`:
+#      cp env/.env.example.app env/.env.app
+#      cp env/.env.example.mongodb env/.env.mongodb
+#      cp env/.env.example.redis env/.env.redis
+#      cp env/.env.example.litellm env/.env.litellm
+#      cp env/.env.example.temporal env/.env.temporal
+#      cp env/.env.example.grafana env/.env.grafana
+# 2. Add your secret keys and credentials to the newly created .env files.
+# 3. Start the services:
+#      docker compose -f docker-compose.example.yml up -d
+# ====================================================================
 
 services:
   api:
@@ -15,11 +30,13 @@ services:
     restart: always
     env_file:
       - ./env/.env.app
+      - ./env/.env.temporal
     depends_on:
       - mongodb
       - qdrant
       - redis
       - litellm
+      - temporal
 
   qdrant:
     image: qdrant/qdrant:v1.17
@@ -111,6 +128,80 @@ services:
       retries: 3
       start_period: 20s
 
+  temporal-db:
+    image: postgres:16-alpine
+    container_name: temporal-db
+    volumes:
+      - temporal_pgdata:/var/lib/postgresql/data
+    networks:
+      - backend
+    restart: always
+    environment:
+      POSTGRES_USER: temporal
+      POSTGRES_PASSWORD: ${TEMPORAL_DB_PASSWORD:-temporalpass123}
+      POSTGRES_DB: temporal
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U temporal -d temporal"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  temporal:
+    image: temporalio/auto-setup:1.26.2
+    container_name: temporal-server
+    networks:
+      - backend
+    restart: always
+    ports:
+      - "7233:7233"
+    environment:
+      - DB=postgresql
+      - DB_PORT=5432
+      - POSTGRES_USER=temporal
+      - POSTGRES_PWD=${TEMPORAL_DB_PASSWORD:-temporalpass123}
+      - POSTGRES_SEEDS=temporal-db
+    depends_on:
+      temporal-db:
+        condition: service_healthy
+
+  temporal-ui:
+    image: temporalio/ui:2.33.0
+    container_name: temporal-ui
+    networks:
+      - backend
+    restart: always
+    ports:
+      - "8088:8080"
+    environment:
+      - TEMPORAL_ADDRESS=temporal:7233
+      - TEMPORAL_CORS_ORIGINS=http://localhost:8088
+    depends_on:
+      - temporal
+
+  temporal-worker:
+    build:
+      context: ..
+      dockerfile: docker/api/Dockerfile
+    container_name: temporal-worker
+    command: ["python", "-m", "workers.temporal_worker"]
+    volumes:
+      - ${HF_CACHE_DIR:-~/.cache/huggingface}:/root/.cache/huggingface
+      - ../storage:/app/storage
+      - ../src:/app
+    networks:
+      - backend
+    restart: always
+    env_file:
+      - ./env/.env.app
+      - ./env/.env.temporal
+    depends_on:
+      - temporal
+      - mongodb
+      - qdrant
+      - redis
+
 networks:
   backend:
     driver: bridge
@@ -120,3 +211,4 @@ volumes:
   eduhub_mongodata:
   eduhub_redis_data:
   litellm_pgdata:
+  temporal_pgdata:
