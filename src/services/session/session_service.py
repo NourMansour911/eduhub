@@ -285,7 +285,6 @@ class SessionService:
                 filters=filters,
             )
         except Exception as exc:
-            logger.exception("Failed to query session existence in the vector database")
             raise SessionProcessingError(
                 message="An unexpected error occurred while checking session existence in the vector database.",
                 details={**detail_ctx, "error": str(exc)},
@@ -309,7 +308,6 @@ class SessionService:
             logger.info("Delete session vectors from the vector database completed. Result: %s", delete_result)
             return delete_result
         except Exception as exc:
-            logger.exception("Failed to delete session vectors from the vector database")
             raise SessionProcessingError(
                 message="An unexpected error occurred while deleting session vectors from the vector database.",
                 details={**detail_ctx, "error": str(exc)},
@@ -401,7 +399,6 @@ async def delete_student_persona_record(
     except (NotFoundError, ProcessingError, ValidationError, SessionProcessingError):
         raise
     except Exception as exc:
-        logger.exception("Unexpected error while deleting persona for user %s", clean_user)
         raise ProcessingError(
             message="An unexpected error occurred during persona deletion.",
             details={"user_id": clean_user, "error": str(exc)},

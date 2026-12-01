@@ -3,9 +3,9 @@ import numpy as np
 import asyncio
 
 from ..llm_interface import LLMInterface
-from helpers.logger import get_logger
+from helpers.logger import get_integrations_logger
 
-logger = get_logger(__name__)
+logger = get_integrations_logger(__name__)
 
 
 class HuggingFaceProvider(LLMInterface):

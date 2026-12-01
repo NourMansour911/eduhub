@@ -161,11 +161,6 @@ class LectureService:
                 filters=[{"field": field_name, "value": target_id, "op": "eq"}],
             )
         except Exception as exc:
-            logger.error(
-                "Failed to delete %s vectors from vector DB",
-                scope,
-                extra={field_name: target_id, "error": str(exc)},
-            )
             raise LectureServiceException(
                 message=f"Failed to delete {scope} vectors from vector database",
                 details={field_name: target_id, "error": str(exc)},

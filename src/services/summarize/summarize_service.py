@@ -98,14 +98,10 @@ class SummarizeService:
             )
             return summary
         except Exception as e:
-            logger.error(
-                f"Failed to generate summary",
-                extra={"error": str(e), "level": level},
-            )
             raise SummarizeProcessingError(
                 message="Failed to generate summary",
                 details={"level": level, "error": str(e)},
-            )
+            ) from e
 
     def clean_markdown(self, md: str) -> str:
         # Remove page markers
@@ -137,4 +133,4 @@ class SummarizeService:
         # Final cleanup
         md = re.sub(r"\n{3,}", "\n\n", md)
 
-        return md.strip()
+        return md.strip()

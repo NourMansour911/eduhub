@@ -2,8 +2,8 @@ from core.app_exceptions import AppException
 from ..service_exceptions import ServiceException
 
 
+# Base exception for the Chunking microservice
 class ChunkingServiceException(ServiceException):
-    """Base exception for the Chunking microservice."""
     def __init__(self, message="Chunking service error", details=None):
         super().__init__(message=message, details=details)
 

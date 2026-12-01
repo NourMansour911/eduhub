@@ -18,6 +18,7 @@ os.makedirs(LOG_DIR, exist_ok=True)
 LOG_FILE = os.path.join(LOG_DIR, "app.log")
 CHATBOT_LOG_FILE = os.path.join(LOG_DIR, "chatbot.log")
 INTEGRATIONS_LOG_FILE = os.path.join(LOG_DIR, "integrations.log")
+TEMPORAL_LOG_FILE = os.path.join(LOG_DIR, "temporal.log")
 
 
 class PrettyFormatter(logging.Formatter):
@@ -158,3 +159,30 @@ def get_chatbot_logger(name: str) -> logging.Logger:
 
 def get_integrations_logger(name: str) -> logging.Logger:
     return _setup_logger(f"integrations.{name}", INTEGRATIONS_LOG_FILE, console_level=logging.INFO)
+
+
+# Configure temporalio root logger with sandbox-safe StreamHandler and FileHandler
+def configure_temporal_logging(
+    console_level: int = logging.INFO,
+    file_level: int = logging.DEBUG,
+    log_file: str = TEMPORAL_LOG_FILE,
+) -> logging.Logger:
+    logger = logging.getLogger("temporalio")
+    logger.propagate = False
+    logger.setLevel(logging.DEBUG)
+    logger.handlers.clear()
+
+    formatter = PrettyFormatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+
+    ch = logging.StreamHandler()
+    ch.setLevel(console_level)
+    ch.setFormatter(formatter)
+
+    # FileHandler avoids os.rename/os.stat rollover calls inside Temporal's workflow sandbox
+    fh = logging.FileHandler(log_file, encoding="utf-8")
+    fh.setLevel(file_level)
+    fh.setFormatter(formatter)
+
+    logger.addHandler(ch)
+    logger.addHandler(fh)
+    return logger

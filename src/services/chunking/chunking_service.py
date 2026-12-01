@@ -157,8 +157,7 @@ class ChunkingService:
             return chunk_payloads
             
         except Exception as e:
-            logger.error("Failed to process Azure analyze result", exc_info=True)
-            raise ChunkProcessingError(segment_index=0, message=str(e))
+            raise ChunkProcessingError(segment_index=0, message=str(e)) from e
 
     async def _extract_element_text(
         self,

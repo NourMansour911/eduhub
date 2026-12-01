@@ -170,15 +170,6 @@ class SearchService:
 		except ServiceException:
 			raise
 		except Exception as exc:
-			logger.error(
-				"Reranking failed explicitly",
-				extra={
-					"operation": "search.rerank",
-					"collection_name": collection_name,
-					"error": str(exc),
-					"type": type(exc).__name__,
-				},
-			)
 			raise ProcessingError(
 				message=f"Reranking failed for collection '{collection_name}': {str(exc)}",
 				details={"collection_name": collection_name, "error": str(exc)},
@@ -237,15 +228,6 @@ class SearchService:
 		except ServiceException:
 			raise
 		except Exception as exc:
-			logger.error(
-				"Query rewriting failed explicitly",
-				extra={
-					"operation": "search.rewrite",
-					"rewrite_mode": mode_key,
-					"error": str(exc),
-					"type": type(exc).__name__,
-				},
-			)
 			raise ProcessingError(
 				message=f"Query rewriting failed in mode '{mode_key}': {str(exc)}",
 				details={"rewrite_mode": mode_key, "error": str(exc)},

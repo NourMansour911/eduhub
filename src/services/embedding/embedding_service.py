@@ -1,12 +1,9 @@
 from typing import Any, Dict, List, Optional, Tuple
 
 from dtos.vdb_payload_dto import VDBChunkPayload
-from helpers.logger import get_logger
 from integrations.llm import LLMInterface
 
 from .embedding_exceptions import EmbeddingGenerationError
-
-logger = get_logger(__name__)
 
 
 class ChunkEmbeddingService:
@@ -25,7 +22,6 @@ class ChunkEmbeddingService:
         try:
             vectors = await self.embedding_client.embed_text(texts, document_type=document_type)
         except Exception as exc:
-            logger.error("Embedding failed", exc_info=True)
             raise EmbeddingGenerationError(details={"error": str(exc)}) from exc
 
         return texts, vectors, ids, metas

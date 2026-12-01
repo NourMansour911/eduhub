@@ -1,8 +1,8 @@
 from .providers import QdrantDBProvider
-from helpers.logger import get_logger
+from helpers.logger import get_integrations_logger
 from core.settings import Settings
 
-logger = get_logger(__name__)
+logger = get_integrations_logger(__name__)
 
 
 

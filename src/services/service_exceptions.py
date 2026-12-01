@@ -1,3 +1,5 @@
+import sys
+
 from core.app_exceptions import AppException
 from helpers.logger import get_logger
 
@@ -14,6 +16,7 @@ class ServiceException(AppException):
     ):
         logger.error(
             message,
+            exc_info=sys.exc_info()[0] is not None,
             extra={
                 "status_code": status_code,
                 "error_code": error_code,
