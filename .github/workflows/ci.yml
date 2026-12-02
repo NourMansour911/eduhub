@@ -154,9 +154,9 @@ jobs:
             -e TEMPORAL_TASK_QUEUE=eduhub-main-queue
           )
 
-          # Verify both API and Temporal worker modules import cleanly inside the image.
+          # Verify API, Temporal worker, and ML stack import cleanly inside the image.
           docker run --rm "${COMMON_ENV[@]}" "${IMAGE}" \
-            python -c "import main, workers.temporal_worker; print('App & worker imports OK')"
+            python -c "from sentence_transformers import SentenceTransformer; import main, workers.temporal_worker; print('App, worker & ML imports OK')"
 
           cleanup() {
             docker rm -f "${CONTAINER_NAME}" > /dev/null 2>&1 || true

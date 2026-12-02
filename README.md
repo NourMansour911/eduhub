@@ -131,7 +131,7 @@ Full interactive schemas are served at `/docs` once running (`uvicorn` on port `
 ## Tech Stack
 
 - **API & Validation**: Python 3.11, FastAPI `0.123.0`, Uvicorn, Pydantic v2, Pydantic Settings
-- **Durable Orchestration**: Temporal (`temporalio==1.9.0`, `temporalio/auto-setup:1.26.2`, `temporalio/ui:2.33.0`, PostgreSQL 16)
+- **Durable Orchestration**: Temporal (`temporalio==1.9.0`, `temporalio/auto-setup:1.26.2`, `temporalio/ui:2.58.1`, PostgreSQL 16)
 - **Agentic AI & Gateway**: LangGraph `1.1.9`, LangChain (`langchain-openai`, `langchain-core`), LiteLLM Proxy (`ghcr.io/berriai/litellm:main-stable`)
 - **Retrieval & Reranking**: Qdrant (`v1.17`, Dense + custom disk-synced BM25 + RRF), Cohere (`rerank-english-v3.0`), Sentence-Transformers / HuggingFace, `tenacity`
 - **Security & Parsing**: `nemoguardrails==0.24.1`, HuggingFace `Prompt-Guard-86M`, `azure-ai-documentintelligence==1.0.2`, `spacy` (`en_core_web_sm`)

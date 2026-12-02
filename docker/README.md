@@ -38,7 +38,7 @@ All services communicate over the `backend` bridge network:
 | **temporal-worker** | Build (`docker/api/Dockerfile`) | Unified worker (`python -m workers.temporal_worker`) polling `eduhub-main-queue` | — |
 | **temporal** | `temporalio/auto-setup:1.26.2` | Temporal Server workflow engine | `7233` |
 | **temporal-db** | `postgres:16-alpine` | Durable Temporal workflow history database | `5433` -> `5432` |
-| **temporal-ui** | `temporalio/ui:2.33.0` | Temporal Web UI for inspecting runs & schedules | `8088` -> `8080` |
+| **temporal-ui** | `temporalio/ui:2.58.1` | Temporal Web UI for inspecting runs & schedules | `8088` -> `8080` |
 | **litellm** | `ghcr.io/berriai/litellm:main-stable` | LiteLLM AI Gateway (`docker/litellm/litellm_config.yaml`) | `4000` |
 | **litellm-db** | `postgres:16-alpine` | LiteLLM spend, plan budget & key tracking DB | `5432` |
 | **qdrant** | `qdrant/qdrant:v1.17` | Vector DB for dense embeddings + BM25 sparse vectors | `6333`, `6334` |

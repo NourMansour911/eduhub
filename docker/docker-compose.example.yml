@@ -199,7 +199,7 @@ services:
       start_period: 20s
 
   temporal-ui:
-    image: temporalio/ui:2.33.0
+    image: temporalio/ui:2.58.1
     container_name: temporal-ui
     networks:
       - backend
