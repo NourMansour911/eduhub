@@ -57,8 +57,8 @@ Rather than crowding all implementation details into a single file, deep technic
 | **Agentic RAG Engine** | [`RAG_README.md`](src/services/chatbot/agents/rag/RAG_README.md) | Cyclic Planner-Executor-Reflection DAG, hybrid Qdrant+BM25+RRF+Cohere retrieval, fuzzy `NameResolver`, `tenacity` retries, `WorkflowTools` dispatch |
 | **Temporal Workflows** | [`TEMPORAL_README.md`](src/temporal/TEMPORAL_README.md) | Unified worker, `EDUHUB_DATA_CONVERTER`, PEP 562 sandbox isolation, all 11 workflows, retry policy matrix, Saga compensations, Claim-Check staging, BM25 disk sync |
 | **Student Study Tasks** | [`TASKS_README.md`](src/services/tasks/TASKS_README.md) | `CourseStudyPlanWorkflow`, `CourseQuizWorkflow`, `WeaknessRemediationWorkflow`, `402`/`403` preflight, bounded waves of 3, `student_artifacts`, REST + Chat dispatch |
-| **Docker (Local Build)** | [`docker/README.md`](docker/README.md) | 10-service Compose stack building `api` & `temporal-worker` from `docker/api/Dockerfile`, shared mounts, volume ops |
-| **Deploy (Prebuilt)** | [`deploy/README.md`](deploy/README.md) | Pull-and-run 10-service deployment using `nourmansour41/eduhub:latest` |
+| **Docker (Local Build)** | [`docker/README.md`](docker/README.md) | 10-service Compose stack sharing `eduhub-app:local` (`docker/api/Dockerfile`), healthchecks, shared mounts, volume ops |
+| **Deploy (Prebuilt)** | [`deploy/README.md`](deploy/README.md) | Pull-and-run 10-service deployment using `nourmansour41/eduhub:latest` (local bundle; gitignored) |
 
 ---
 
@@ -136,7 +136,7 @@ Full interactive schemas are served at `/docs` once running (`uvicorn` on port `
 - **Retrieval & Reranking**: Qdrant (`v1.17`, Dense + custom disk-synced BM25 + RRF), Cohere (`rerank-english-v3.0`), Sentence-Transformers / HuggingFace, `tenacity`
 - **Security & Parsing**: `nemoguardrails==0.24.1`, HuggingFace `Prompt-Guard-86M`, `azure-ai-documentintelligence==1.0.2`, `spacy` (`en_core_web_sm`)
 - **Persistence & Caching**: MongoDB `7` (`motor`), Redis `7.4` (`redis.asyncio`)
-- **Observability, Lint & Test**: LangSmith tracing, Rich + rotating/temporal file logging, `pytest`, `ruff`, GitHub Actions CI (Docker Buildx)
+- **Observability, Lint & Test**: LangSmith tracing, Rich + rotating/temporal file logging, `pytest` + `pytest-asyncio`, `ruff`, GitHub Actions CI (Docker Buildx + container smoke test)
 
 ---
 
@@ -146,7 +146,7 @@ Full interactive schemas are served at `/docs` once running (`uvicorn` on port `
 
 ```bash
 # 1. Clone the repository
-git clone https://github.com/nourmansour/eduhub.git
+git clone https://github.com/NourMansour911/eduhub.git
 cd eduhub
 
 # 2. Prepare environment files under docker/env/
@@ -167,17 +167,20 @@ docker compose -f docker/docker-compose.yml up --build -d
 
 * **FastAPI Swagger UI**: `http://localhost:81/docs`
 * **Temporal Web UI**: `http://localhost:8088`
-* **LiteLLM Health**: `http://localhost:4000/health`
+* **LiteLLM Liveliness**: `http://localhost:4000/health/liveliness`
 * **Qdrant Dashboard**: `http://localhost:6333/dashboard`
 
 ### Option B: Run Without Building Locally (Prebuilt Image)
-See [`deploy/README.md`](deploy/README.md) to launch the 10-service stack using `nourmansour41/eduhub:latest`.
+See [`deploy/README.md`](deploy/README.md) (local deployment bundle; excluded from git via `.gitignore`) to launch the 10-service stack using `nourmansour41/eduhub:latest`.
 
 ### Option C: Local Python Development (API + Worker + Tests)
 
 ```bash
 pip install -r requirements.txt
 python -m spacy download en_core_web_sm
+
+# Configure src/.env (TEMPORAL_HOST=localhost is preconfigured for host runs)
+cp src/.env.example src/.env
 
 # Start FastAPI server (from project root with PYTHONPATH=src, or inside src/)
 cd src && uvicorn main:app --host 0.0.0.0 --port 81 --reload
@@ -190,15 +193,17 @@ python -m workers.temporal_worker
 
 ## Testing & CI Checks
 
-EduHub ships with **9 automated test suites** covering API endpoints, student study workflows, Temporal lecture/session/grading/eval workflows, LiteLLM plans, service layer refactoring, evaluation cost/layer mapping, and sandbox-safe logging (`tests/`):
+EduHub includes automated `pytest` suites under `tests/` covering API endpoints, student study workflows, Temporal lecture/session/grading/eval workflows, LiteLLM plans, service layer refactoring, and evaluation cost/layer mapping:
 
 ```bash
 # Lint critical syntax/undefined-name checks (mirrors .github/workflows/ci.yml)
 ruff check src tests --select E9,F63,F7,F82
 
 # Run test suite
-pytest tests/ -v
+pytest -v
 ```
+
+In [`.github/workflows/ci.yml`](.github/workflows/ci.yml), `test_and_lint` runs on `workflow_dispatch` or pushes with `[ci]` / `[build]` in the commit message, and `build_and_push_image` builds `docker/api/Dockerfile`, verifies in-container ML/API/worker imports plus a live `GET /` smoke test, and pushes `${DOCKER_USERNAME}/eduhub` to Docker Hub (`[build]` / `workflow_dispatch`).
 
 ---
 
@@ -206,15 +211,16 @@ pytest tests/ -v
 
 ```text
 eduhub/
-├── .github/workflows/ci.yml           # CI pipeline: ruff + pytest + Docker Buildx push
-├── .agents/                           # Engineering specs, instructions, skills, and workflows
-├── deploy/                            # Production pull-only Compose deployment (nourmansour41/eduhub)
+├── .github/workflows/ci.yml           # CI pipeline: ruff + pytest + Buildx smoke test & push
+├── .agents/                           # Engineering workflows, skills, and instructions
+├── .dockerignore                      # Keeps build context slim and excludes .env*, tests, docs, logs
+├── deploy/                            # Local pull-only Compose bundle (gitignored; nourmansour41/eduhub)
 │   ├── docker-compose.yml
 │   ├── env/ & litellm/
 │   └── README.md
 ├── docker/                            # Local development Compose stack & multi-stage Dockerfile
 │   ├── api/Dockerfile
-│   ├── docker-compose.example.yml
+│   ├── docker-compose.example.yml     # Template copied to docker/docker-compose.yml
 │   ├── env/ & litellm/
 │   └── README.md
 ├── src/
@@ -234,8 +240,8 @@ eduhub/
 │   ├── temporal/                      # Client converter, RetryPolicies, Claim-Check staging, 11 workflows
 │   │   ├── lecture/, session/, grading/, chatbot_bg/, evaluation/, student_tasks/
 │   └── workers/temporal_worker.py     # Unified Temporal worker polling eduhub-main-queue
-├── tests/                             # Pytest suites (API, Temporal workflows, plans, logging, eval)
-├── constraints-docker.txt
+├── tests/                             # Pytest suites (API, Temporal workflows, plans, services, eval)
+├── constraints-docker.txt             # Pins Linux CPU PyTorch (torch==2.11.0+cpu) for Docker/CI builds
 ├── langgraph.json
 ├── pyrefly.toml
 └── requirements.txt
