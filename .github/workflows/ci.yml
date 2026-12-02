@@ -4,9 +4,6 @@ on:
   push:
     branches:
       - "**"
-  pull_request:
-    branches:
-      - "**"
   workflow_dispatch:
 
 permissions:
@@ -31,7 +28,6 @@ jobs:
           contains(github.event.head_commit.message, '[build]')
         )
       )
-
     runs-on: ubuntu-latest
 
     steps:
@@ -43,13 +39,15 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: |
+            requirements.txt
+            constraints-docker.txt
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install pytest ruff
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu -c constraints-docker.txt -r requirements.txt
+          pip install pytest pytest-asyncio ruff
 
       - name: Lint (Ruff)
         run: ruff check src tests --select E9,F63,F7,F82 --output-format=github
@@ -83,10 +81,17 @@ jobs:
       - name: Generate image tags
         id: tags
         shell: bash
+        env:
+          DOCKER_USER: ${{ secrets.DOCKER_USERNAME }}
         run: |
           set -euo pipefail
 
-          IMAGE="${{ env.REGISTRY }}/${{ secrets.DOCKER_USERNAME }}/${{ env.IMAGE_NAME }}"
+          if [[ -z "${DOCKER_USER}" ]]; then
+            echo "DOCKER_USERNAME secret is not configured" >&2
+            exit 1
+          fi
+
+          IMAGE="${{ env.REGISTRY }}/${DOCKER_USER}/${{ env.IMAGE_NAME }}"
           TAGS="${IMAGE}:${GITHUB_SHA}"
 
           if [[ "${GITHUB_REF}" == "refs/heads/main" ]]; then
@@ -113,11 +118,45 @@ jobs:
 
       - name: Smoke test container
         shell: bash
+        env:
+          DOCKER_USER: ${{ secrets.DOCKER_USERNAME }}
         run: |
           set -euo pipefail
 
-          IMAGE="${{ env.REGISTRY }}/${{ secrets.DOCKER_USERNAME }}/${{ env.IMAGE_NAME }}:${GITHUB_SHA}"
+          IMAGE="${{ env.REGISTRY }}/${DOCKER_USER}/${{ env.IMAGE_NAME }}:${GITHUB_SHA}"
           CONTAINER_NAME="eduhub-smoke-test"
+
+          COMMON_ENV=(
+            -e APP_NAME=eduhub
+            -e APP_VERSION=0.1
+            -e STORAGE_PATH=/tmp/storage
+            -e MONGODB_URL=mongodb://localhost:27017
+            -e MONGO_DB_NAME=eduhub
+            -e DB_BASE_URL=http://example.com
+            -e QDRANT_URL=http://localhost:6333
+            -e REDIS_URL=redis://localhost:6379
+            -e COHERE_API_KEY=test-cohere-key
+            -e LANGSMITH_API_KEY=test-langsmith-key
+            -e OPENAI_API_URL=https://api.openai.com/v1
+            -e OPENAI_API_KEY=test-openai-key
+            -e GENERATION_BACKEND=OPENAI
+            -e GENERATION_MODEL_ID=deepseek/deepseek-v4-flash
+            -e EMBEDDING_BACKEND=HF
+            -e EMBEDDING_MODEL_ID=intfloat/multilingual-e5-base
+            -e EMBEDDING_MODEL_SIZE=768
+            -e VECTOR_DB_BACKEND=QDRANT
+            -e VECTOR_DB_DISTANCE_METHOD=cosine
+            -e AZURE_DOC_ENDPOINT=https://test.cognitiveservices.azure.com/
+            -e AZURE_DOC_KEY=test-azure-key
+            -e TEMPORAL_HOST=temporal
+            -e TEMPORAL_PORT=7233
+            -e TEMPORAL_NAMESPACE=default
+            -e TEMPORAL_TASK_QUEUE=eduhub-main-queue
+          )
+
+          # Verify both API and Temporal worker modules import cleanly inside the image.
+          docker run --rm "${COMMON_ENV[@]}" "${IMAGE}" \
+            python -c "import main, workers.temporal_worker; print('App & worker imports OK')"
 
           cleanup() {
             docker rm -f "${CONTAINER_NAME}" > /dev/null 2>&1 || true
@@ -127,27 +166,7 @@ jobs:
           cleanup
 
           docker run -d --name "${CONTAINER_NAME}" -p 81:81 \
-            -e APP_NAME=eduhub \
-            -e APP_VERSION=0.1 \
-            -e STORAGE_PATH=/tmp/storage \
-            -e MONGODB_URL=mongodb://localhost:27017 \
-            -e MONGO_DB_NAME=eduhub \
-            -e DB_BASE_URL=http://example.com \
-            -e QDRANT_URL=http://localhost:6333 \
-            -e REDIS_URL=redis://localhost:6379 \
-            -e COHERE_API_KEY=test-cohere-key \
-            -e LANGSMITH_API_KEY=test-langsmith-key \
-            -e OPENAI_API_URL=https://api.openai.com/v1 \
-            -e OPENAI_API_KEY=test-openai-key \
-            -e GENERATION_BACKEND=OPENAI \
-            -e GENERATION_MODEL_ID=deepseek-v4-flash \
-            -e EMBEDDING_BACKEND=HF \
-            -e EMBEDDING_MODEL_ID=BAAI/bge-base-en-v1.5 \
-            -e EMBEDDING_MODEL_SIZE=768 \
-            -e VECTOR_DB_BACKEND=QDRANT \
-            -e VECTOR_DB_DISTANCE_METHOD=cosine \
-            -e AZURE_DOC_ENDPOINT=https://test.cognitiveservices.azure.com/ \
-            -e AZURE_DOC_KEY=test-azure-key \
+            "${COMMON_ENV[@]}" \
             "${IMAGE}" \
             uvicorn main:app --host 0.0.0.0 --port 81 --workers 1 --lifespan off
 
